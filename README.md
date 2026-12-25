@@ -38,7 +38,13 @@ src/
 | POST | `/api/auth/bootstrap` | Tạo hồ sơ người dùng & vai trò |
 | GET | `/api/exams`, `/api/exams/:id` | Đề thi (đã ẩn đáp án) |
 | POST | `/api/exams/:id/submit` | Nộp bài – server chấm điểm |
-| GET | `/api/admin/overview` | Tổng quan quản trị |
+| POST | `/api/submissions` | Nộp bài tập / ghi âm Speaking |
+| GET | `/api/submissions/:id/audio` | Tải bản ghi âm Speaking |
+| PATCH | `/api/submissions/:id/grade` | Giáo viên phụ trách / Admin chấm điểm |
+| POST | `/api/teacher/assignments`, `/api/teacher/classes` | Tạo bài tập / lớp học |
+| GET/POST | `/api/pronunciation/sentences`, `/api/pronunciation/attempts` | Luyện phát âm AI |
+| GET/POST | `/api/payment/config`, `/api/orders`, `/api/orders/mine` | Thanh toán học phí QR |
+| GET/PUT/PATCH | `/api/admin/overview`, `/api/admin/payment-config`, `/api/admin/orders/:id` | Quản trị & xác nhận học phí |
 
 ## Chạy & Build
 ```bash

@@ -309,3 +309,91 @@ export const SEED_CONSULTATIONS = [
     updatedAt: '2026-12-24T10:15:00.000Z',
   },
 ];
+
+export const PRONUNCIATION_SENTENCES = [
+  {
+    id: 'pron-1',
+    level: 'Cơ bản',
+    text: 'Good morning, how are you doing today?',
+    meaning: 'Chào buổi sáng, hôm nay bạn thế nào?',
+    tip: 'Nhấn mạnh ở "morn-ing" và lên giọng nhẹ cuối câu hỏi.',
+  },
+  {
+    id: 'pron-2',
+    level: 'Cơ bản',
+    text: 'Could you please speak a little more slowly?',
+    meaning: 'Bạn có thể nói chậm lại một chút được không?',
+    tip: 'Nối âm nhẹ giữa "Could you" (/kʊdʒuː/) và phát âm rõ âm cuối /s/ ở "please".',
+  },
+  {
+    id: 'pron-3',
+    level: 'Cơ bản',
+    text: 'I practice speaking English every single day.',
+    meaning: 'Tôi luyện nói tiếng Anh mỗi ngày.',
+    tip: 'Phát âm rõ cụm /pr/ trong "practice" và âm /ŋ/ ở "speaking".',
+  },
+  {
+    id: 'pron-4',
+    level: 'Cơ bản',
+    text: 'Thank you very much for your kind help.',
+    meaning: 'Cảm ơn bạn rất nhiều vì sự giúp đỡ tận tình.',
+    tip: 'Đặt đầu lưỡi giữa hai hàm răng khi phát âm /θ/ trong "Thank".',
+  },
+  {
+    id: 'pron-5',
+    level: 'Trung cấp',
+    text: 'Effective communication builds strong professional relationships.',
+    meaning: 'Giao tiếp hiệu quả xây dựng các mối quan hệ chuyên nghiệp bền vững.',
+    tip: 'Chú ý trọng âm từ "ef-FEC-tive" và "com-mu-ni-CA-tion".',
+  },
+  {
+    id: 'pron-6',
+    level: 'Trung cấp',
+    text: 'Let us schedule a meeting to discuss the project timeline.',
+    meaning: 'Hãy lên lịch một cuộc họp để thảo luận về tiến độ dự án.',
+    tip: 'Phát âm rõ âm /sk/ hoặc /ʃ/ của "schedule" và âm cuối /t/ ở "project".',
+  },
+  {
+    id: 'pron-7',
+    level: 'Trung cấp',
+    text: 'Technology has transformed the way students learn languages.',
+    meaning: 'Công nghệ đã thay đổi cách học viên học ngoại ngữ.',
+    tip: 'Đọc rõ đuôi -ed /d/ trong "transformed" và âm /z/ ở cuối "languages".',
+  },
+  {
+    id: 'pron-8',
+    level: 'Trung cấp',
+    text: 'Regular feedback helps learners identify their pronunciation gaps.',
+    meaning: 'Phản hồi thường xuyên giúp người học nhận ra điểm cần cải thiện trong phát âm.',
+    tip: 'Chú ý trọng âm "i-DEN-ti-fy" và âm cuối /s/ ở "helps", "gaps".',
+  },
+  {
+    id: 'pron-9',
+    level: 'Nâng cao',
+    text: 'Sustainable urban development requires innovative environmental policies.',
+    meaning: 'Phát triển đô thị bền vững đòi hỏi các chính sách môi trường sáng tạo.',
+    tip: 'Nhấn đúng trọng âm "sus-TAIN-a-ble", "de-VEL-op-ment", "in-NO-va-tive".',
+  },
+  {
+    id: 'pron-10',
+    level: 'Nâng cao',
+    text: 'Although the presentation was challenging, she articulated her ideas clearly.',
+    meaning: 'Dù bài thuyết trình khá thử thách, cô ấy đã diễn đạt ý tưởng rất rõ ràng.',
+    tip: 'Giữ nhịp ngắt nghỉ nhẹ sau "challenging" và phát âm rõ "ar-TIC-u-lat-ed".',
+  },
+  {
+    id: 'pron-11',
+    level: 'Nâng cao',
+    text: 'Critical thinking enables professionals to evaluate complex arguments.',
+    meaning: 'Tư duy phản biện giúp người đi làm đánh giá các lập luận phức tạp.',
+    tip: 'Phát âm rõ âm /θ/ trong "thinking" và trọng âm "e-VAL-u-ate".',
+  },
+  {
+    id: 'pron-12',
+    level: 'Nâng cao',
+    text: 'Consistent effort over time produces remarkable fluency in English.',
+    meaning: 'Nỗ lực bền bỉ theo thời gian tạo nên sự lưu loát đáng kinh ngạc trong tiếng Anh.',
+    tip: 'Chú ý âm cuối /t/ ở "consistent", "effort" và trọng âm "re-MARK-a-ble".',
+  },
+];
+

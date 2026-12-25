@@ -131,10 +131,75 @@
         "score": { "type": "string", "maxLength": 16 },
         "feedback": { "type": "string", "maxLength": 2000 },
         "gradedBy": { "type": "string", "maxLength": 120 },
+        "gradedById": { "type": "string", "maxLength": 128 },
+        "hasAudio": { "type": "boolean" },
+        "audioDurationSec": { "type": "number" },
         "submittedAt": { "type": "string", "maxLength": 64 },
         "gradedAt": { "type": "string", "maxLength": 64 }
       },
-      "required": ["ownerId", "studentName", "assignmentTitle", "content", "status", "submittedAt"]
+      "required": ["ownerId", "studentName", "assignmentId", "assignmentTitle", "content", "status", "submittedAt"]
+    },
+    "SubmissionAudio": {
+      "title": "SubmissionAudio",
+      "description": "Server-only Speaking audio payload linked 1-to-1 with a submission",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "assignmentId": { "type": "string", "maxLength": 128 },
+        "mime": { "type": "string", "maxLength": 80 },
+        "data": { "type": "string", "maxLength": 900000 },
+        "durationSec": { "type": "number" },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["ownerId", "assignmentId", "mime", "data", "durationSec", "createdAt"]
+    },
+    "PronunciationAttempt": {
+      "title": "PronunciationAttempt",
+      "description": "Server-scored pronunciation practice attempt",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "sentenceId": { "type": "string", "maxLength": 64 },
+        "sentence": { "type": "string", "maxLength": 500 },
+        "transcript": { "type": "string", "maxLength": 500 },
+        "accuracy": { "type": "number" },
+        "score": { "type": "number" },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["ownerId", "sentenceId", "sentence", "transcript", "accuracy", "score", "createdAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Tuition transfer order with unique bank transfer reference code",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "studentName": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 200 },
+        "courseId": { "type": "string", "maxLength": 128 },
+        "courseTitle": { "type": "string", "maxLength": 160 },
+        "amount": { "type": "number" },
+        "code": { "type": "string", "maxLength": 16 },
+        "status": { "type": "string", "pattern": "^(pending|awaiting_confirmation|paid|cancelled)$" },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "notifiedAt": { "type": "string", "maxLength": 64 },
+        "paidAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["ownerId", "studentName", "courseId", "courseTitle", "amount", "code", "status", "createdAt"]
+    },
+    "PaymentSettings": {
+      "title": "PaymentSettings",
+      "description": "Bank transfer configuration managed by Admin",
+      "type": "object",
+      "properties": {
+        "bankBin": { "type": "string", "maxLength": 20 },
+        "bankName": { "type": "string", "maxLength": 120 },
+        "accountNo": { "type": "string", "maxLength": 40 },
+        "accountName": { "type": "string", "maxLength": 120 },
+        "note": { "type": "string", "maxLength": 300 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["bankBin", "bankName", "accountNo", "accountName"]
     },
     "Consultation": {
       "title": "Consultation",
@@ -184,6 +249,22 @@
     "/submissions/{submissionId}": {
       "schema": "Submission",
       "description": "Student essay/speaking submissions and teacher grading records"
+    },
+    "/submissionAudio/{submissionId}": {
+      "schema": "SubmissionAudio",
+      "description": "Server-only Speaking audio recordings"
+    },
+    "/pronunciationAttempts/{attemptId}": {
+      "schema": "PronunciationAttempt",
+      "description": "Server-scored pronunciation practice attempts"
+    },
+    "/orders/{orderId}": {
+      "schema": "Order",
+      "description": "Tuition payment orders"
+    },
+    "/settings/{settingId}": {
+      "schema": "PaymentSettings",
+      "description": "System-wide payment configuration"
     },
     "/consultations/{consultationId}": {
       "schema": "Consultation",

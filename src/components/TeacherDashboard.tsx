@@ -7,10 +7,10 @@ import {
   Plus,
   ShieldCheck,
   Users,
+  Volume2,
 } from 'lucide-react';
-import { addDoc, collection, doc, updateDoc } from 'firebase/firestore';
 import { IELogo } from './IELogo';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { auth } from '../lib/firebase';
 import type { AppView, Assignment, ClassRoom, Submission, UserProfile } from '../types';
 
 interface TeacherDashboardProps {
@@ -34,8 +34,11 @@ export function TeacherDashboard({
 }: TeacherDashboardProps) {
   const [tab, setTab] = useState<'grading' | 'create' | 'classes'>('grading');
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'graded'>('all');
+  const [scopeFilter, setScopeFilter] = useState<'mine' | 'all'>('all');
   const [gradeDrafts, setGradeDrafts] = useState<Record<string, { score?: string; feedback?: string }>>({});
   const [savingId, setSavingId] = useState<string | null>(null);
+  const [audioUrls, setAudioUrls] = useState<Record<string, string>>({});
+  const [loadingAudioId, setLoadingAudioId] = useState<string | null>(null);
 
   const [newAssign, setNewAssign] = useState({
     title: '',
@@ -56,12 +59,49 @@ export function TeacherDashboard({
   });
   const [creatingClass, setCreatingClass] = useState(false);
 
+  const canGradeSubmission = (sub: Submission) => {
+    if (profile.role === 'ADMIN') return true;
+    if (!sub.assignmentId) return false;
+    const assign = assignments.find((a) => a.id === sub.assignmentId);
+    return assign?.teacherId === profile.uid;
+  };
+
   const pendingCount = submissions.filter((s) => s.status === 'pending').length;
-  const visibleSubmissions = submissions.filter((s) =>
-    statusFilter === 'all' ? true : s.status === statusFilter
-  );
+  const visibleSubmissions = submissions.filter((s) => {
+    const statusOk = statusFilter === 'all' ? true : s.status === statusFilter;
+    const scopeOk = scopeFilter === 'all' ? true : canGradeSubmission(s);
+    return statusOk && scopeOk;
+  });
+
+  const handleLoadAudio = async (subId: string) => {
+    if (audioUrls[subId] || loadingAudioId === subId) return;
+    const user = auth.currentUser;
+    if (!user) return;
+    setLoadingAudioId(subId);
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch(`/api/submissions/${encodeURIComponent(subId)}/audio`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) {
+        showToast('Không thể tải bản ghi âm.', 'warning');
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      setAudioUrls((prev) => ({ ...prev, [subId]: url }));
+    } catch {
+      showToast('Lỗi kết nối khi tải bản ghi âm.', 'warning');
+    } finally {
+      setLoadingAudioId(null);
+    }
+  };
 
   const handleSaveGrade = async (sub: Submission) => {
+    if (!canGradeSubmission(sub)) {
+      showToast('Chỉ giáo viên phụ trách bài tập mới được chấm bài này.', 'warning');
+      return;
+    }
     const draft = gradeDrafts[sub.id] || {};
     const scoreStr = (draft.score || '').trim();
     const numeric = Number(scoreStr);
@@ -69,19 +109,31 @@ export function TeacherDashboard({
       showToast('Vui lòng nhập điểm hợp lệ từ 0 đến 10 trước khi lưu!', 'warning');
       return;
     }
+    const user = auth.currentUser;
+    if (!user) return;
 
     setSavingId(sub.id);
     try {
-      await updateDoc(doc(db, 'submissions', sub.id), {
-        score: scoreStr,
-        feedback: (draft.feedback || 'Đã hoàn thành tốt bài làm.').trim().slice(0, 2000),
-        status: 'graded',
-        gradedBy: profile.displayName,
-        gradedAt: new Date().toISOString(),
+      const token = await user.getIdToken();
+      const res = await fetch(`/api/submissions/${encodeURIComponent(sub.id)}/grade`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          score: numeric,
+          feedback: (draft.feedback || 'Đã hoàn thành tốt bài làm.').trim().slice(0, 2000),
+        }),
       });
-      showToast(`Đã lưu điểm (${scoreStr}/10) và gửi nhận xét cho ${sub.studentName}!`);
-    } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `submissions/${sub.id}`);
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data.error || 'Không thể lưu điểm lúc này.', 'warning');
+        return;
+      }
+      showToast(`Đã lưu điểm (${data.score ?? scoreStr}/10) và gửi nhận xét cho ${sub.studentName}!`);
+    } catch {
+      showToast('Lỗi kết nối khi lưu điểm.', 'warning');
     } finally {
       setSavingId(null);
     }
@@ -89,19 +141,32 @@ export function TeacherDashboard({
 
   const handleCreateAssignment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newAssign.title.trim() || creatingAssign) return;
+    if (!newAssign.title.trim() || !newAssign.deadline || creatingAssign) return;
+    const user = auth.currentUser;
+    if (!user) return;
+
     setCreatingAssign(true);
     try {
-      await addDoc(collection(db, 'assignments'), {
-        title: newAssign.title.trim().slice(0, 200),
-        type: newAssign.type,
-        duration: newAssign.duration.trim().slice(0, 60) || '45 phút',
-        deadline: newAssign.deadline,
-        description: newAssign.description.trim().slice(0, 1500),
-        teacherId: profile.uid,
-        teacherName: profile.displayName,
-        createdAt: new Date().toISOString(),
+      const token = await user.getIdToken();
+      const res = await fetch('/api/teacher/assignments', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          title: newAssign.title.trim().slice(0, 200),
+          type: newAssign.type,
+          duration: newAssign.duration.trim().slice(0, 60) || '45 phút',
+          deadline: newAssign.deadline,
+          description: newAssign.description.trim().slice(0, 1500),
+        }),
       });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data.error || 'Không thể xuất bản bài tập.', 'warning');
+        return;
+      }
       setNewAssign({
         title: '',
         duration: '45 phút',
@@ -110,8 +175,8 @@ export function TeacherDashboard({
         description: '',
       });
       showToast('Đã xuất bản bài tập / đề thi mới tới toàn bộ học viên!');
-    } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, 'assignments');
+    } catch {
+      showToast('Lỗi kết nối khi tạo bài tập.', 'warning');
     } finally {
       setCreatingAssign(false);
     }
@@ -120,23 +185,36 @@ export function TeacherDashboard({
   const handleCreateClass = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newClass.name.trim() || creatingClass) return;
+    const user = auth.currentUser;
+    if (!user) return;
+
     setCreatingClass(true);
     try {
-      await addDoc(collection(db, 'classes'), {
-        name: newClass.name.trim().slice(0, 140),
-        courseTitle: newClass.courseTitle.trim().slice(0, 160),
-        schedule: newClass.schedule.trim().slice(0, 160),
-        location: newClass.location.trim().slice(0, 200),
-        mode: newClass.mode,
-        studentCount: Number(newClass.studentCount) || 12,
-        teacherId: profile.uid,
-        teacherName: profile.displayName,
-        createdAt: new Date().toISOString(),
+      const token = await user.getIdToken();
+      const res = await fetch('/api/teacher/classes', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          name: newClass.name.trim().slice(0, 140),
+          courseTitle: newClass.courseTitle.trim().slice(0, 160),
+          schedule: newClass.schedule.trim().slice(0, 160),
+          location: newClass.location.trim().slice(0, 200),
+          mode: newClass.mode,
+          studentCount: Number(newClass.studentCount) || 12,
+        }),
       });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data.error || 'Không thể tạo lớp học.', 'warning');
+        return;
+      }
       setNewClass({ ...newClass, name: '' });
       showToast('Đã thêm lớp học mới vào hệ thống!');
-    } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, 'classes');
+    } catch {
+      showToast('Lỗi kết nối khi tạo lớp học.', 'warning');
     } finally {
       setCreatingClass(false);
     }
@@ -236,7 +314,24 @@ export function TeacherDashboard({
                   Hiện có <strong>{pendingCount}</strong> bài nộp đang chờ chấm điểm.
                 </p>
               </div>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
+                {[
+                  { id: 'mine', label: 'Bài của lớp tôi' },
+                  { id: 'all', label: 'Tất cả bài nộp' },
+                ].map((sc) => (
+                  <button
+                    key={sc.id}
+                    type="button"
+                    onClick={() => setScopeFilter(sc.id as typeof scopeFilter)}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition cursor-pointer ${
+                      scopeFilter === sc.id
+                        ? 'bg-[#0D9488] text-white'
+                        : 'bg-white text-slate-600 border border-slate-200 hover:border-slate-400'
+                    }`}
+                  >
+                    {sc.label}
+                  </button>
+                ))}
                 {[
                   { id: 'all', label: 'Tất cả' },
                   { id: 'pending', label: `Chờ chấm (${pendingCount})` },
@@ -259,79 +354,111 @@ export function TeacherDashboard({
             </div>
 
             <div className="space-y-4">
-              {visibleSubmissions.map((sub) => (
-                <div key={sub.id} className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-4">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div>
-                      <h3 className="font-bold text-slate-900 text-lg">{sub.studentName}</h3>
-                      <p className="text-sm text-[#1E3A8A] font-semibold">{sub.assignmentTitle}</p>
-                      <p className="text-xs text-slate-400 mt-0.5">
-                        Nộp lúc: {new Date(sub.submittedAt).toLocaleString('vi-VN')}
-                      </p>
-                    </div>
-                    <span
-                      className={`px-3 py-1 rounded-full text-xs font-bold ${
-                        sub.status === 'graded'
-                          ? 'bg-teal-100 text-teal-800'
-                          : 'bg-amber-100 text-amber-800'
-                      }`}
-                    >
-                      {sub.status === 'graded' ? `Đã chấm (${sub.score}/10)` : 'Chờ chấm'}
-                    </span>
-                  </div>
-
-                  <div className="bg-slate-50 rounded-xl p-4 text-sm text-slate-700 border border-slate-200 leading-relaxed whitespace-pre-line">
-                    “{sub.content}”
-                  </div>
-
-                  {sub.status === 'pending' ? (
-                    <div className="grid sm:grid-cols-4 gap-3 pt-2">
-                      <input
-                        type="number"
-                        min="0"
-                        max="10"
-                        step="0.5"
-                        placeholder="Điểm (0-10)"
-                        value={gradeDrafts[sub.id]?.score || ''}
-                        onChange={(e) =>
-                          setGradeDrafts({
-                            ...gradeDrafts,
-                            [sub.id]: { ...gradeDrafts[sub.id], score: e.target.value },
-                          })
-                        }
-                        className="rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#0D9488]"
-                      />
-                      <input
-                        type="text"
-                        placeholder="Nhập nhận xét chi tiết cho học viên..."
-                        value={gradeDrafts[sub.id]?.feedback || ''}
-                        onChange={(e) =>
-                          setGradeDrafts({
-                            ...gradeDrafts,
-                            [sub.id]: { ...gradeDrafts[sub.id], feedback: e.target.value },
-                          })
-                        }
-                        className="sm:col-span-2 rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#0D9488]"
-                      />
-                      <button
-                        type="button"
-                        disabled={savingId === sub.id}
-                        onClick={() => void handleSaveGrade(sub)}
-                        className="rounded-xl bg-[#0D9488] hover:bg-teal-600 disabled:opacity-60 text-white font-bold py-2 text-sm transition cursor-pointer"
+              {visibleSubmissions.map((sub) => {
+                const isAllowedToGrade = canGradeSubmission(sub);
+                return (
+                  <div key={sub.id} className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-4">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <h3 className="font-bold text-slate-900 text-lg">{sub.studentName}</h3>
+                        <p className="text-sm text-[#1E3A8A] font-semibold">{sub.assignmentTitle}</p>
+                        <p className="text-xs text-slate-400 mt-0.5">
+                          Nộp lúc: {new Date(sub.submittedAt).toLocaleString('vi-VN')}
+                        </p>
+                      </div>
+                      <span
+                        className={`px-3 py-1 rounded-full text-xs font-bold ${
+                          sub.status === 'graded'
+                            ? 'bg-teal-100 text-teal-800'
+                            : 'bg-amber-100 text-amber-800'
+                        }`}
                       >
-                        {savingId === sub.id ? 'Đang lưu...' : 'Lưu điểm'}
-                      </button>
+                        {sub.status === 'graded' ? `Đã chấm (${sub.score}/10)` : 'Chờ chấm'}
+                      </span>
                     </div>
-                  ) : (
-                    <div className="text-sm text-slate-600 bg-teal-50/70 border border-teal-100 rounded-xl p-3.5">
-                      <strong className="text-teal-800">Nhận xét đã gửi:</strong> {sub.feedback}
-                      {sub.gradedBy && (
-                        <span className="block text-xs text-slate-400 mt-1">GV chấm: {sub.gradedBy}</span>
-                      )}
+
+                    <div className="bg-slate-50 rounded-xl p-4 text-sm text-slate-700 border border-slate-200 leading-relaxed whitespace-pre-line">
+                      “{sub.content}”
                     </div>
-                  )}
-                </div>
-              ))}
+
+                    {sub.hasAudio && (
+                      <div className="flex flex-wrap items-center gap-3 bg-teal-50/70 border border-teal-200 rounded-xl p-3">
+                        <Volume2 className="h-4 w-4 text-[#0D9488] shrink-0" />
+                        {audioUrls[sub.id] ? (
+                          <audio controls src={audioUrls[sub.id]} className="h-9 max-w-sm" />
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={loadingAudioId === sub.id}
+                            onClick={() => void handleLoadAudio(sub.id)}
+                            className="rounded-lg bg-[#0D9488] hover:bg-teal-600 disabled:opacity-60 text-white font-bold px-3.5 py-1.5 text-xs cursor-pointer"
+                          >
+                            {loadingAudioId === sub.id
+                              ? 'Đang tải bản ghi...'
+                              : `Nghe bản ghi Speaking (${sub.audioDurationSec || 0}s)`}
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {sub.status === 'pending' ? (
+                      <div className="space-y-2 pt-2">
+                        <div className="grid sm:grid-cols-4 gap-3">
+                          <input
+                            type="number"
+                            min="0"
+                            max="10"
+                            step="0.5"
+                            disabled={!isAllowedToGrade}
+                            placeholder="Điểm (0-10)"
+                            value={gradeDrafts[sub.id]?.score || ''}
+                            onChange={(e) =>
+                              setGradeDrafts({
+                                ...gradeDrafts,
+                                [sub.id]: { ...gradeDrafts[sub.id], score: e.target.value },
+                              })
+                            }
+                            className="rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#0D9488] disabled:bg-slate-100"
+                          />
+                          <input
+                            type="text"
+                            disabled={!isAllowedToGrade}
+                            placeholder="Nhập nhận xét chi tiết cho học viên..."
+                            value={gradeDrafts[sub.id]?.feedback || ''}
+                            onChange={(e) =>
+                              setGradeDrafts({
+                                ...gradeDrafts,
+                                [sub.id]: { ...gradeDrafts[sub.id], feedback: e.target.value },
+                              })
+                            }
+                            className="sm:col-span-2 rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-[#0D9488] disabled:bg-slate-100"
+                          />
+                          <button
+                            type="button"
+                            disabled={!isAllowedToGrade || savingId === sub.id}
+                            onClick={() => void handleSaveGrade(sub)}
+                            className="rounded-xl bg-[#0D9488] hover:bg-teal-600 disabled:opacity-50 text-white font-bold py-2 text-sm transition cursor-pointer"
+                          >
+                            {savingId === sub.id ? 'Đang lưu...' : 'Lưu điểm'}
+                          </button>
+                        </div>
+                        {!isAllowedToGrade && (
+                          <p className="text-xs text-amber-700 font-medium">
+                            Chỉ giáo viên phụ trách bài tập mới được chấm bài nộp này.
+                          </p>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="text-sm text-slate-600 bg-teal-50/70 border border-teal-100 rounded-xl p-3.5">
+                        <strong className="text-teal-800">Nhận xét đã gửi:</strong> {sub.feedback}
+                        {sub.gradedBy && (
+                          <span className="block text-xs text-slate-400 mt-1">GV chấm: {sub.gradedBy}</span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
               {visibleSubmissions.length === 0 && (
                 <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">
                   Không có bài nộp nào trong mục này.
@@ -393,11 +520,12 @@ export function TeacherDashboard({
                 </div>
                 <div>
                   <label htmlFor="assign-deadline" className="block text-xs font-bold text-slate-700 mb-1">
-                    Hạn nộp
+                    Hạn nộp *
                   </label>
                   <input
                     id="assign-deadline"
                     type="date"
+                    required
                     value={newAssign.deadline}
                     onChange={(e) => setNewAssign({ ...newAssign, deadline: e.target.value })}
                     className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm outline-none"

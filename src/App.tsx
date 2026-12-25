@@ -15,6 +15,7 @@ import { AuthGateModal } from './components/AuthGateModal';
 import { StudentDashboard } from './components/StudentDashboard';
 import { TeacherDashboard } from './components/TeacherDashboard';
 import { AdminDashboard } from './components/AdminDashboard';
+import { CheckoutModal } from './components/CheckoutModal';
 import type {
   AppView,
   Article,
@@ -23,13 +24,17 @@ import type {
   Course,
   Exam,
   ExamAttempt,
+  PaymentConfig,
   Submission,
+  TuitionOrder,
   UserProfile,
 } from './types';
 
 export default function App() {
   const [view, setView] = useState<AppView>('public');
-  const [studentInitialTab, setStudentInitialTab] = useState<'overview' | 'homework' | 'exam' | 'grades'>('overview');
+  const [studentInitialTab, setStudentInitialTab] = useState<
+    'overview' | 'homework' | 'exam' | 'pronunciation' | 'grades' | 'tuition'
+  >('overview');
 
   // Public catalog persisted in Firestore via backend API
   const [courses, setCourses] = useState<Course[]>([]);
@@ -42,7 +47,12 @@ export default function App() {
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [needsStandaloneBrowser, setNeedsStandaloneBrowser] = useState(false);
-  const pendingIntentRef = useRef<'lms' | 'exam' | null>(null);
+  const pendingIntentRef = useRef<'lms' | 'exam' | 'enroll' | null>(null);
+  const pendingEnrollCourseRef = useRef<Course | null>(null);
+
+  // Checkout modal state
+  const [checkoutOrder, setCheckoutOrder] = useState<TuitionOrder | null>(null);
+  const [paymentConfig, setPaymentConfig] = useState<PaymentConfig | null>(null);
 
   // Live LMS Firestore collections (only subscribed when authenticated)
   const [classes, setClasses] = useState<ClassRoom[]>([]);
@@ -122,6 +132,11 @@ export default function App() {
           pendingIntentRef.current = null;
           setStudentInitialTab('exam');
           setView('lms-student');
+        } else if (pendingIntentRef.current === 'enroll' && pendingEnrollCourseRef.current) {
+          const targetCourse = pendingEnrollCourseRef.current;
+          pendingIntentRef.current = null;
+          pendingEnrollCourseRef.current = null;
+          void createOrderAndOpenCheckout(targetCourse, idToken);
         } else if (pendingIntentRef.current === 'lms') {
           pendingIntentRef.current = null;
           setStudentInitialTab('overview');
@@ -253,6 +268,50 @@ export default function App() {
     setView('lms-student');
   };
 
+  const createOrderAndOpenCheckout = useCallback(
+    async (course: Course, explicitToken?: string) => {
+      try {
+        const token = explicitToken || (await auth.currentUser?.getIdToken());
+        if (!token) return;
+        const [orderRes, cfgRes] = await Promise.all([
+          fetch('/api/orders', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({ courseId: course.id }),
+          }),
+          fetch('/api/payment/config'),
+        ]);
+        const orderData = await orderRes.json();
+        if (!orderRes.ok) {
+          showToast(orderData.error || 'Không thể tạo đơn thanh toán lúc này.', 'warning');
+          return;
+        }
+        if (cfgRes.ok) {
+          setPaymentConfig(await cfgRes.json());
+        }
+        setCheckoutOrder(orderData);
+      } catch {
+        showToast('Kết nối tạm gián đoạn khi tạo đơn học phí.', 'warning');
+      }
+    },
+    [showToast]
+  );
+
+  const handleEnrollCourse = (course: Course) => {
+    if (!profile) {
+      pendingIntentRef.current = 'enroll';
+      pendingEnrollCourseRef.current = course;
+      setAuthError(null);
+      setNeedsStandaloneBrowser(false);
+      setAuthModalOpen(true);
+      return;
+    }
+    void createOrderAndOpenCheckout(course);
+  };
+
   const handleSignInGoogle = async () => {
     setSigningIn(true);
     setAuthError(null);
@@ -296,6 +355,7 @@ export default function App() {
           userProfile={profile}
           onOpenLms={handleOpenLms}
           onStartTrialExam={handleStartTrialExam}
+          onEnrollCourse={handleEnrollCourse}
           showToast={showToast}
         />
       )}
@@ -344,6 +404,15 @@ export default function App() {
         needsStandaloneBrowser={needsStandaloneBrowser}
         onClose={() => setAuthModalOpen(false)}
         onSignInGoogle={handleSignInGoogle}
+      />
+
+      <CheckoutModal
+        open={Boolean(checkoutOrder)}
+        order={checkoutOrder}
+        paymentConfig={paymentConfig}
+        onClose={() => setCheckoutOrder(null)}
+        onOrderUpdated={(updated) => setCheckoutOrder(updated)}
+        showToast={showToast}
       />
     </div>
   );

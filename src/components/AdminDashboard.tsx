@@ -19,6 +19,7 @@ import type {
   AppView,
   Consultation,
   Course,
+  TuitionOrder,
   UserProfile,
   UserRole,
 } from '../types';
@@ -38,13 +39,23 @@ export function AdminDashboard({
   onCatalogMutated,
   showToast,
 }: AdminDashboardProps) {
-  const [tab, setTab] = useState<'consultations' | 'users' | 'courses'>('consultations');
+  const [tab, setTab] = useState<'consultations' | 'users' | 'courses' | 'payment'>('consultations');
   const [loading, setLoading] = useState(true);
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [consultations, setConsultations] = useState<Consultation[]>([]);
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [courses, setCourses] = useState<Course[]>([]);
+  const [orders, setOrders] = useState<TuitionOrder[]>([]);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+
+  const [paymentForm, setPaymentForm] = useState({
+    bankBin: '970436',
+    bankName: 'Vietcombank',
+    accountNo: '',
+    accountName: '',
+    note: 'Chuyển khoản đúng mã đơn để trung tâm kích hoạt khóa học nhanh nhất.',
+  });
+  const [savingPayment, setSavingPayment] = useState(false);
 
   const [newCourse, setNewCourse] = useState({
     title: '',
@@ -64,9 +75,12 @@ export function AdminDashboard({
     setErrorBanner(null);
     try {
       const token = await user.getIdToken();
-      const res = await fetch('/api/admin/overview', {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const [res, payRes] = await Promise.all([
+        fetch('/api/admin/overview', {
+          headers: { Authorization: `Bearer ${token}` },
+        }),
+        fetch('/api/payment/config'),
+      ]);
       const data = await res.json();
       if (!res.ok) {
         setErrorBanner(data.error || 'Không thể tải dữ liệu quản trị.');
@@ -76,6 +90,20 @@ export function AdminDashboard({
       setConsultations(data.consultations || []);
       setUsers(data.users || []);
       setCourses(data.courses || []);
+      setOrders(data.orders || []);
+
+      if (payRes.ok) {
+        const payData = await payRes.json();
+        if (payData.configured) {
+          setPaymentForm({
+            bankBin: payData.bankBin || '970436',
+            bankName: payData.bankName || 'Vietcombank',
+            accountNo: payData.accountNo || '',
+            accountName: payData.accountName || '',
+            note: payData.note || '',
+          });
+        }
+      }
     } catch {
       setErrorBanner('Lỗi kết nối khi tải dữ liệu quản trị.');
     } finally {
@@ -209,6 +237,63 @@ export function AdminDashboard({
     }
   };
 
+  const handleSavePaymentConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const user = auth.currentUser;
+    if (!user || savingPayment) return;
+    setSavingPayment(true);
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch('/api/admin/payment-config', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(paymentForm),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data.error || 'Không thể lưu cấu hình ngân hàng.', 'warning');
+        return;
+      }
+      showToast('Đã lưu thông tin tài khoản ngân hàng nhận học phí!');
+    } catch {
+      showToast('Lỗi kết nối khi lưu cấu hình thanh toán.', 'warning');
+    } finally {
+      setSavingPayment(false);
+    }
+  };
+
+  const handleUpdateOrderStatus = async (orderId: string, status: 'paid' | 'cancelled') => {
+    const user = auth.currentUser;
+    if (!user) return;
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch(`/api/admin/orders/${encodeURIComponent(orderId)}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ status }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data.error || 'Không thể cập nhật đơn hàng.', 'warning');
+        return;
+      }
+      setOrders((prev) => prev.map((o) => (o.id === orderId ? data : o)));
+      showToast(
+        status === 'paid'
+          ? `Đã xác nhận thanh toán đơn ${data.code} và kích hoạt khóa học cho học viên!`
+          : `Đã hủy đơn ${data.code}.`
+      );
+    } catch {
+      showToast('Lỗi kết nối khi cập nhật đơn hàng.', 'warning');
+    }
+  };
+
   const kpis = [
     {
       label: 'Tài khoản LMS',
@@ -225,9 +310,9 @@ export function AdminDashboard({
       color: 'text-[#F59E0B] bg-amber-100',
     },
     {
-      label: 'Khóa học đang mở',
-      value: stats ? String(stats.totalCourses) : '—',
-      trend: 'Hiển thị trực tiếp trang chủ',
+      label: 'Đơn học phí',
+      value: String(orders.length),
+      trend: `${orders.filter((o) => o.status === 'awaiting_confirmation').length} đơn chờ xác nhận CK`,
       icon: BookOpen,
       color: 'text-[#0D9488] bg-teal-100',
     },
@@ -314,6 +399,7 @@ export function AdminDashboard({
               { id: 'consultations', label: `Đăng ký tư vấn (${consultations.length})` },
               { id: 'users', label: `Người dùng & Phân quyền (${users.length})` },
               { id: 'courses', label: `Quản lý Khóa học (${courses.length})` },
+              { id: 'payment', label: `Thanh toán & Đơn hàng (${orders.length})` },
             ].map((item) => (
               <button
                 key={item.id}
@@ -580,6 +666,186 @@ export function AdminDashboard({
                     </button>
                   </div>
                 ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Tab 4: Payment Config & Tuition Orders */}
+        {tab === 'payment' && (
+          <div className="grid lg:grid-cols-3 gap-6 animate-ie-fade">
+            <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+              <h2 className="text-lg font-extrabold text-[#1E3A8A] mb-1">Cấu hình Tài khoản Ngân hàng</h2>
+              <p className="text-xs text-slate-500 mb-4">
+                Thông tin này dùng để tự động tạo mã QR chuyển khoản học phí cho học viên.
+              </p>
+              <form onSubmit={handleSavePaymentConfig} className="space-y-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Ngân hàng nhanh</label>
+                  <select
+                    value={paymentForm.bankBin}
+                    onChange={(e) => {
+                      const map: Record<string, string> = {
+                        '970436': 'Vietcombank',
+                        '970407': 'Techcombank',
+                        '970422': 'MBBank',
+                        '970416': 'ACB',
+                        '970418': 'BIDV',
+                        '970415': 'VietinBank',
+                        '970432': 'VPBank',
+                        '970423': 'TPBank',
+                      };
+                      const bin = e.target.value;
+                      setPaymentForm({
+                        ...paymentForm,
+                        bankBin: bin,
+                        bankName: map[bin] || paymentForm.bankName,
+                      });
+                    }}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white outline-none"
+                  >
+                    <option value="970436">Vietcombank (970436)</option>
+                    <option value="970407">Techcombank (970407)</option>
+                    <option value="970422">MBBank (970422)</option>
+                    <option value="970416">ACB (970416)</option>
+                    <option value="970418">BIDV (970418)</option>
+                    <option value="970415">VietinBank (970415)</option>
+                    <option value="970432">VPBank (970432)</option>
+                    <option value="970423">TPBank (970423)</option>
+                  </select>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    required
+                    placeholder="Mã BIN"
+                    value={paymentForm.bankBin}
+                    onChange={(e) => setPaymentForm({ ...paymentForm, bankBin: e.target.value })}
+                    className="rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none"
+                  />
+                  <input
+                    type="text"
+                    required
+                    placeholder="Tên ngân hàng"
+                    value={paymentForm.bankName}
+                    onChange={(e) => setPaymentForm({ ...paymentForm, bankName: e.target.value })}
+                    className="rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none"
+                  />
+                </div>
+                <input
+                  type="text"
+                  required
+                  placeholder="Số tài khoản nhận học phí *"
+                  value={paymentForm.accountNo}
+                  onChange={(e) => setPaymentForm({ ...paymentForm, accountNo: e.target.value })}
+                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm outline-none"
+                />
+                <input
+                  type="text"
+                  required
+                  placeholder="Tên chủ tài khoản (VD: CONG TY TNHH NAHA) *"
+                  value={paymentForm.accountName}
+                  onChange={(e) => setPaymentForm({ ...paymentForm, accountName: e.target.value.toUpperCase() })}
+                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm outline-none"
+                />
+                <textarea
+                  rows={2}
+                  placeholder="Ghi chú hiển thị trên màn hình QR"
+                  value={paymentForm.note}
+                  onChange={(e) => setPaymentForm({ ...paymentForm, note: e.target.value })}
+                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={savingPayment}
+                  className="w-full rounded-xl bg-[#0D9488] hover:bg-teal-600 disabled:opacity-60 text-white font-bold py-2.5 text-sm transition cursor-pointer"
+                >
+                  {savingPayment ? 'Đang lưu...' : 'Lưu thông tin ngân hàng'}
+                </button>
+              </form>
+            </div>
+
+            <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+              <h2 className="text-lg font-extrabold text-slate-900 mb-4">
+                Danh sách Đơn đăng ký &amp; Học phí ({orders.length})
+              </h2>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
+                    <tr>
+                      <th className="py-3 px-4 font-bold">Mã đơn</th>
+                      <th className="py-3 px-4 font-bold">Học viên</th>
+                      <th className="py-3 px-4 font-bold">Khóa học &amp; Số tiền</th>
+                      <th className="py-3 px-4 font-bold">Trạng thái</th>
+                      <th className="py-3 px-4 font-bold text-right">Xác nhận</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {orders.map((ord) => (
+                      <tr key={ord.id}>
+                        <td className="py-3.5 px-4 font-mono font-bold text-[#1E3A8A]">{ord.code}</td>
+                        <td className="py-3.5 px-4">
+                          <div className="font-bold text-slate-900">{ord.studentName}</div>
+                          {ord.email && <div className="text-xs text-slate-400">{ord.email}</div>}
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <div className="font-medium text-slate-800">{ord.courseTitle}</div>
+                          <div className="text-xs font-bold text-[#0D9488]">
+                            {ord.amount.toLocaleString('vi-VN')} đ
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <span
+                            className={`px-2.5 py-1 rounded-full text-xs font-bold ${
+                              ord.status === 'paid'
+                                ? 'bg-teal-100 text-teal-800'
+                                : ord.status === 'awaiting_confirmation'
+                                ? 'bg-blue-100 text-[#1E3A8A]'
+                                : ord.status === 'cancelled'
+                                ? 'bg-slate-200 text-slate-600'
+                                : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
+                            {ord.status === 'paid'
+                              ? 'Đã thanh toán'
+                              : ord.status === 'awaiting_confirmation'
+                              ? 'Chờ xác nhận'
+                              : ord.status === 'cancelled'
+                              ? 'Đã hủy'
+                              : 'Chờ thanh toán'}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-4 text-right space-x-2">
+                          {ord.status !== 'paid' && ord.status !== 'cancelled' && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => void handleUpdateOrderStatus(ord.id, 'paid')}
+                                className="text-xs font-bold text-[#0D9488] hover:underline cursor-pointer"
+                              >
+                                Xác nhận đã thu
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleUpdateOrderStatus(ord.id, 'cancelled')}
+                                className="text-xs font-bold text-red-600 hover:underline cursor-pointer"
+                              >
+                                Hủy
+                              </button>
+                            </>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                    {orders.length === 0 && (
+                      <tr>
+                        <td colSpan={5} className="py-8 text-center text-slate-400">
+                          Chưa có đơn đăng ký học phí nào.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
               </div>
             </div>
           </div>

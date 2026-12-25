@@ -7,19 +7,25 @@ import {
   CheckCircle,
   ClipboardList,
   Clock,
+  CreditCard,
   Flame,
   LayoutDashboard,
   LogOut,
+  Mic,
   PenTool,
   Play,
+  QrCode,
   Send,
   ShieldCheck,
+  Sparkles,
   Trophy,
   X,
 } from 'lucide-react';
-import { addDoc, collection } from 'firebase/firestore';
 import { IELogo } from './IELogo';
-import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { SpeakingRecorder, type RecordedAudioPayload } from './SpeakingRecorder';
+import { PronunciationLab } from './PronunciationLab';
+import { CheckoutModal } from './CheckoutModal';
+import { auth } from '../lib/firebase';
 import type {
   AppView,
   Assignment,
@@ -27,7 +33,9 @@ import type {
   Exam,
   ExamAttempt,
   ExamQuestionResult,
+  PaymentConfig,
   Submission,
+  TuitionOrder,
   UserProfile,
 } from '../types';
 
@@ -38,7 +46,7 @@ interface StudentDashboardProps {
   exams: Exam[];
   mySubmissions: Submission[];
   myAttempts: ExamAttempt[];
-  initialTab?: 'overview' | 'homework' | 'exam' | 'grades';
+  initialTab?: 'overview' | 'homework' | 'exam' | 'pronunciation' | 'grades' | 'tuition';
   onSwitchView: (view: AppView) => void;
   onSignOut: () => void;
   showToast: (msg: string, type?: 'success' | 'warning') => void;
@@ -56,7 +64,9 @@ export function StudentDashboard({
   onSignOut,
   showToast,
 }: StudentDashboardProps) {
-  const [tab, setTab] = useState<'overview' | 'homework' | 'exam' | 'grades'>(initialTab);
+  const [tab, setTab] = useState<'overview' | 'homework' | 'exam' | 'pronunciation' | 'grades' | 'tuition'>(
+    initialTab
+  );
   const [selectedExamId, setSelectedExamId] = useState<string>('');
   const [examStarted, setExamStarted] = useState(false);
   const [examSubmitted, setExamSubmitted] = useState(false);
@@ -69,7 +79,40 @@ export function StudentDashboard({
   // Homework submission modal
   const [activeAssignment, setActiveAssignment] = useState<Assignment | null>(null);
   const [submissionText, setSubmissionText] = useState('');
+  const [recordedAudio, setRecordedAudio] = useState<RecordedAudioPayload | null>(null);
   const [submittingHomework, setSubmittingHomework] = useState(false);
+
+  // Tuition orders state
+  const [myOrders, setMyOrders] = useState<TuitionOrder[]>([]);
+  const [paymentConfig, setPaymentConfig] = useState<PaymentConfig | null>(null);
+  const [checkoutOrder, setCheckoutOrder] = useState<TuitionOrder | null>(null);
+
+  const loadOrders = async () => {
+    const user = auth.currentUser;
+    if (!user) return;
+    try {
+      const token = await user.getIdToken();
+      const [ordersRes, cfgRes] = await Promise.all([
+        fetch('/api/orders/mine', { headers: { Authorization: `Bearer ${token}` } }),
+        fetch('/api/payment/config'),
+      ]);
+      if (ordersRes.ok) {
+        const d = await ordersRes.json();
+        setMyOrders(d.orders || []);
+      }
+      if (cfgRes.ok) {
+        setPaymentConfig(await cfgRes.json());
+      }
+    } catch {
+      // ignore transient error
+    }
+  };
+
+  useEffect(() => {
+    if (tab === 'tuition') {
+      void loadOrders();
+    }
+  }, [tab]);
 
   const activeExam = useMemo(() => {
     if (selectedExamId) {
@@ -177,27 +220,46 @@ export function StudentDashboard({
 
   const handleSubmitHomework = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeAssignment || !submissionText.trim() || submittingHomework) return;
+    if (!activeAssignment || submittingHomework) return;
+    if (!submissionText.trim() && !recordedAudio) {
+      showToast('Vui lòng nhập nội dung bài làm hoặc ghi âm Speaking trước khi gửi.', 'warning');
+      return;
+    }
+    const currentUser = auth.currentUser;
+    if (!currentUser) return;
+
     setSubmittingHomework(true);
     try {
-      await addDoc(collection(db, 'submissions'), {
-        ownerId: profile.uid,
-        studentName: profile.displayName,
-        assignmentId: activeAssignment.id,
-        assignmentTitle: activeAssignment.title,
-        content: submissionText.trim().slice(0, 5000),
-        status: 'pending',
-        score: '',
-        feedback: '',
-        gradedBy: '',
-        submittedAt: new Date().toISOString(),
-        gradedAt: '',
+      const idToken = await currentUser.getIdToken();
+      const res = await fetch('/api/submissions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          assignmentId: activeAssignment.id,
+          content: submissionText.trim().slice(0, 5000),
+          ...(recordedAudio
+            ? {
+                audioBase64: recordedAudio.base64,
+                audioMime: recordedAudio.mime,
+                audioDurationSec: recordedAudio.durationSec,
+              }
+            : {}),
+        }),
       });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data.error || 'Không thể nộp bài lúc này.', 'warning');
+        return;
+      }
       setSubmissionText('');
+      setRecordedAudio(null);
       setActiveAssignment(null);
       showToast('Đã nộp bài thành công! Giáo viên sẽ chấm và gửi nhận xét trong thời gian sớm nhất.');
-    } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, 'submissions');
+    } catch {
+      showToast('Kết nối tạm gián đoạn khi nộp bài. Vui lòng thử lại.', 'warning');
     } finally {
       setSubmittingHomework(false);
     }
@@ -222,7 +284,9 @@ export function StudentDashboard({
             { id: 'overview', label: 'Tổng quan', icon: LayoutDashboard },
             { id: 'homework', label: 'Bài tập về nhà', icon: ClipboardList },
             { id: 'exam', label: 'Kỳ thi trực tuyến', icon: Trophy },
+            { id: 'pronunciation', label: 'Luyện phát âm AI', icon: Sparkles },
             { id: 'grades', label: 'Bảng điểm cá nhân', icon: BarChart3 },
+            { id: 'tuition', label: 'Học phí & Thanh toán', icon: CreditCard },
           ].map((item) => (
             <button
               key={item.id}
@@ -660,16 +724,106 @@ export function StudentDashboard({
             </div>
           </div>
         )}
+        {tab === 'pronunciation' && <PronunciationLab showToast={showToast} />}
+
+        {tab === 'tuition' && (
+          <div className="max-w-5xl mx-auto space-y-6 animate-ie-fade">
+            <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+                <div>
+                  <h1 className="text-2xl font-extrabold text-slate-900">Học phí &amp; Thanh toán</h1>
+                  <p className="text-sm text-slate-500">
+                    Theo dõi các đơn đăng ký khóa học và thanh toán qua mã QR chuyển khoản.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onSwitchView('public')}
+                  className="rounded-xl bg-[#0D9488] hover:bg-teal-600 text-white font-bold px-4 py-2 text-xs transition cursor-pointer"
+                >
+                  Xem thêm khóa học
+                </button>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
+                    <tr>
+                      <th className="py-3 px-4 font-bold">Mã đơn</th>
+                      <th className="py-3 px-4 font-bold">Khóa học</th>
+                      <th className="py-3 px-4 font-bold">Học phí</th>
+                      <th className="py-3 px-4 font-bold">Trạng thái</th>
+                      <th className="py-3 px-4 font-bold text-right">Thao tác</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {myOrders.map((ord) => (
+                      <tr key={ord.id}>
+                        <td className="py-3.5 px-4 font-mono font-bold text-[#1E3A8A]">{ord.code}</td>
+                        <td className="py-3.5 px-4 font-semibold text-slate-900">{ord.courseTitle}</td>
+                        <td className="py-3.5 px-4 font-bold text-[#0D9488]">
+                          {ord.amount.toLocaleString('vi-VN')} đ
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <span
+                            className={`px-2.5 py-1 rounded-full text-xs font-bold ${
+                              ord.status === 'paid'
+                                ? 'bg-teal-100 text-teal-800'
+                                : ord.status === 'awaiting_confirmation'
+                                ? 'bg-blue-100 text-[#1E3A8A]'
+                                : ord.status === 'cancelled'
+                                ? 'bg-slate-200 text-slate-600'
+                                : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
+                            {ord.status === 'paid'
+                              ? 'Đã thanh toán'
+                              : ord.status === 'awaiting_confirmation'
+                              ? 'Chờ xác nhận'
+                              : ord.status === 'cancelled'
+                              ? 'Đã hủy'
+                              : 'Chờ thanh toán'}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-4 text-right">
+                          {(ord.status === 'pending' || ord.status === 'awaiting_confirmation') && (
+                            <button
+                              type="button"
+                              onClick={() => setCheckoutOrder(ord)}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E3A8A] hover:bg-blue-800 text-white font-bold px-3 py-1.5 text-xs cursor-pointer"
+                            >
+                              <QrCode className="h-3.5 w-3.5" /> Mở mã QR
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                    {myOrders.length === 0 && (
+                      <tr>
+                        <td colSpan={5} className="py-8 text-center text-slate-400">
+                          Bạn chưa có đơn đăng ký học phí nào. Hãy chọn khóa học ở Trang chủ để đăng ký &amp; thanh toán!
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )}
       </main>
 
       {/* Homework Submission Modal */}
       {activeAssignment && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
-          <div className="bg-white rounded-2xl max-w-xl w-full p-6 shadow-2xl relative animate-ie-fade">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-xl w-full p-6 shadow-2xl relative animate-ie-fade my-8">
             <button
               type="button"
               aria-label="Đóng hộp thoại nộp bài"
-              onClick={() => setActiveAssignment(null)}
+              onClick={() => {
+                setActiveAssignment(null);
+                setRecordedAudio(null);
+              }}
               className="absolute top-4 right-4 text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100 cursor-pointer"
             >
               <X className="h-5 w-5" />
@@ -682,16 +836,23 @@ export function StudentDashboard({
               </p>
             )}
             <form onSubmit={handleSubmitHomework} className="mt-4 space-y-4">
+              <SpeakingRecorder
+                highlighted={
+                  activeAssignment.title.toLowerCase().includes('speaking') ||
+                  activeAssignment.title.toLowerCase().includes('nói') ||
+                  activeAssignment.type.toLowerCase().includes('thực hành')
+                }
+                onAudioChange={setRecordedAudio}
+              />
               <div>
                 <label htmlFor="submission-content" className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Nội dung bài làm (Writing hoặc kịch bản/ghi chú Speaking) *
+                  Nội dung bài làm (Writing hoặc ghi chú Speaking)
                 </label>
                 <textarea
                   id="submission-content"
-                  rows={6}
-                  required
+                  rows={5}
                   maxLength={5000}
-                  placeholder="Nhập nội dung bài làm của bạn tại đây..."
+                  placeholder="Nhập nội dung bài làm hoặc ghi chú cho bản ghi âm tại đây..."
                   value={submissionText}
                   onChange={(e) => setSubmissionText(e.target.value)}
                   className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-[#0D9488] focus:ring-2 focus:ring-teal-200 outline-none"
@@ -700,7 +861,10 @@ export function StudentDashboard({
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setActiveAssignment(null)}
+                  onClick={() => {
+                    setActiveAssignment(null);
+                    setRecordedAudio(null);
+                  }}
                   className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
                 >
                   Hủy
@@ -717,6 +881,17 @@ export function StudentDashboard({
           </div>
         </div>
       )}
+
+      <CheckoutModal
+        open={Boolean(checkoutOrder)}
+        order={checkoutOrder}
+        paymentConfig={paymentConfig}
+        onClose={() => setCheckoutOrder(null)}
+        onOrderUpdated={(updated) => {
+          setMyOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)));
+        }}
+        showToast={showToast}
+      />
     </div>
   );
 }

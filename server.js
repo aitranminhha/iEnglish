@@ -1,4 +1,5 @@
 import express from 'express';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,7 +14,9 @@ import {
   SEED_EXAMS,
   SEED_SUBMISSIONS,
   SEED_CONSULTATIONS,
+  PRONUNCIATION_SENTENCES,
 } from './seedData.js';
+import { scorePronunciation } from './pronunciationScore.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -34,7 +37,7 @@ const adminAuth = getAuth(adminApp);
 const db = getFirestore(adminApp, firebaseConfig.firestoreDatabaseId);
 
 const app = express();
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '2mb' }));
 
 let seedPromise = null;
 
@@ -107,6 +110,51 @@ async function requireAdmin(req, res, next) {
     console.error('requireAdmin failed:', err?.message || err);
     return res.status(500).json({ error: 'Không thể kiểm tra phân quyền.' });
   }
+}
+
+async function getRequesterProfile(req) {
+  const email = (req.user?.email || '').toLowerCase();
+  const isPrimaryAdmin = email === PRIMARY_ADMIN_EMAIL && req.user?.email_verified === true;
+  const userSnap = await db.collection('users').doc(req.user.uid).get();
+  const userData = userSnap.exists ? userSnap.data() : {};
+  const role = isPrimaryAdmin ? 'ADMIN' : userData.role || 'STUDENT';
+  const displayName = (userData.displayName || req.user.name || email.split('@')[0] || 'Người dùng iEnglish').slice(0, 120);
+  return { isPrimaryAdmin, role, displayName, userData, userRef: db.collection('users').doc(req.user.uid) };
+}
+
+async function requireTeacherOrAdmin(req, res, next) {
+  try {
+    const requester = await getRequesterProfile(req);
+    if (requester.role === 'TEACHER' || requester.role === 'ADMIN') {
+      req.requester = requester;
+      return next();
+    }
+    return res.status(403).json({ error: 'Chỉ giáo viên hoặc quản trị viên mới có quyền thực hiện thao tác này.' });
+  } catch (err) {
+    console.error('requireTeacherOrAdmin failed:', err?.message || err);
+    return res.status(500).json({ error: 'Không thể kiểm tra phân quyền.' });
+  }
+}
+
+function parseVndAmount(priceStr) {
+  const digits = String(priceStr || '').replace(/[^0-9]/g, '');
+  const amount = Number(digits);
+  return Number.isFinite(amount) && amount > 0 ? amount : 0;
+}
+
+function generateOrderCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = crypto.randomBytes(6);
+  let suffix = '';
+  for (let i = 0; i < 6; i += 1) {
+    suffix += chars[bytes[i] % chars.length];
+  }
+  return `IE${suffix}`;
+}
+
+function getTodayDateKey() {
+  // Vietnam timezone UTC+7 calendar date
+  return new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
 }
 
 app.get('/api/health', (_req, res) => {
@@ -341,10 +389,530 @@ app.post('/api/exams/:id/submit', verifyBearerToken, async (req, res) => {
   }
 });
 
+// ==========================================
+// SUBMISSIONS & SPEAKING AUDIO (SERVER-AUTHORITATIVE)
+// ==========================================
+app.post('/api/submissions', verifyBearerToken, async (req, res) => {
+  try {
+    await ensureSeeded();
+    const assignmentId = typeof req.body?.assignmentId === 'string' ? req.body.assignmentId.trim() : '';
+    const contentRaw = typeof req.body?.content === 'string' ? req.body.content.trim() : '';
+    const audioBase64 = typeof req.body?.audioBase64 === 'string' ? req.body.audioBase64.trim() : '';
+    const audioMime = typeof req.body?.audioMime === 'string' ? req.body.audioMime.trim() : '';
+    const audioDurationSec = Math.floor(Number(req.body?.audioDurationSec) || 0);
+
+    if (!assignmentId || assignmentId.length > 128) {
+      return res.status(400).json({ error: 'Thiếu mã bài tập hợp lệ.' });
+    }
+
+    const assignSnap = await db.collection('assignments').doc(assignmentId).get();
+    if (!assignSnap.exists) {
+      return res.status(404).json({ error: 'Bài tập không tồn tại hoặc đã bị gỡ.' });
+    }
+    const assignData = assignSnap.data();
+
+    const hasAudio = Boolean(audioBase64);
+    if (!contentRaw && !hasAudio) {
+      return res.status(400).json({ error: 'Vui lòng nhập nội dung bài làm hoặc ghi âm Speaking.' });
+    }
+    if (contentRaw.length > 5000) {
+      return res.status(400).json({ error: 'Nội dung bài làm tối đa 5000 ký tự.' });
+    }
+
+    if (hasAudio) {
+      if (!audioMime.startsWith('audio/') || audioMime.length > 80) {
+        return res.status(400).json({ error: 'Định dạng tệp ghi âm không hợp lệ.' });
+      }
+      if (audioBase64.length > 900000) {
+        return res.status(400).json({ error: 'Bản ghi âm vượt quá dung lượng cho phép (tối đa ~2 phút).' });
+      }
+      if (audioDurationSec < 1 || audioDurationSec > 180) {
+        return res.status(400).json({ error: 'Thời lượng ghi âm phải từ 1 đến 180 giây.' });
+      }
+    }
+
+    const requester = await getRequesterProfile(req);
+    const now = new Date().toISOString();
+    const content = contentRaw || `[Bản ghi âm Speaking ${audioDurationSec}s]`;
+
+    const subData = {
+      ownerId: req.user.uid,
+      studentName: requester.displayName,
+      assignmentId: assignSnap.id,
+      assignmentTitle: assignData.title || 'Bài tập LMS',
+      content,
+      status: 'pending',
+      score: '',
+      feedback: '',
+      gradedBy: '',
+      gradedById: '',
+      hasAudio,
+      ...(hasAudio ? { audioDurationSec } : {}),
+      submittedAt: now,
+      gradedAt: '',
+    };
+
+    const subRef = db.collection('submissions').doc();
+    if (hasAudio) {
+      const batch = db.batch();
+      batch.set(subRef, subData);
+      batch.set(db.collection('submissionAudio').doc(subRef.id), {
+        ownerId: req.user.uid,
+        assignmentId: assignSnap.id,
+        mime: audioMime,
+        data: audioBase64,
+        durationSec: audioDurationSec,
+        createdAt: now,
+      });
+      await batch.commit();
+    } else {
+      await subRef.set(subData);
+    }
+
+    return res.status(201).json({ id: subRef.id, ...subData });
+  } catch (err) {
+    console.error('POST /api/submissions error:', err?.message || err);
+    return res.status(500).json({ error: 'Không thể gửi bài nộp. Vui lòng thử lại.' });
+  }
+});
+
+app.get('/api/submissions/:id/audio', verifyBearerToken, async (req, res) => {
+  try {
+    const subId = req.params.id;
+    const [subSnap, audioSnap, requester] = await Promise.all([
+      db.collection('submissions').doc(subId).get(),
+      db.collection('submissionAudio').doc(subId).get(),
+      getRequesterProfile(req),
+    ]);
+
+    if (!subSnap.exists || !audioSnap.exists) {
+      return res.status(404).json({ error: 'Không tìm thấy bản ghi âm của bài nộp này.' });
+    }
+
+    const subData = subSnap.data();
+    const isOwner = subData.ownerId === req.user.uid;
+    let isAssignedTeacher = false;
+    if (!isOwner && requester.role === 'TEACHER' && subData.assignmentId) {
+      const assignSnap = await db.collection('assignments').doc(subData.assignmentId).get();
+      if (assignSnap.exists && assignSnap.data()?.teacherId === req.user.uid) {
+        isAssignedTeacher = true;
+      }
+    }
+
+    if (!isOwner && requester.role !== 'ADMIN' && !isAssignedTeacher && requester.role !== 'TEACHER') {
+      return res.status(403).json({ error: 'Bạn không có quyền nghe bản ghi âm này.' });
+    }
+
+    const audioData = audioSnap.data();
+    const buffer = Buffer.from(audioData.data, 'base64');
+    res.setHeader('Content-Type', audioData.mime || 'audio/webm');
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    return res.send(buffer);
+  } catch (err) {
+    console.error('GET /api/submissions/:id/audio error:', err?.message || err);
+    return res.status(500).json({ error: 'Không thể tải bản ghi âm.' });
+  }
+});
+
+app.patch('/api/submissions/:id/grade', verifyBearerToken, requireTeacherOrAdmin, async (req, res) => {
+  try {
+    const subRef = db.collection('submissions').doc(req.params.id);
+    const subSnap = await subRef.get();
+    if (!subSnap.exists) {
+      return res.status(404).json({ error: 'Không tìm thấy bài nộp.' });
+    }
+
+    const subData = subSnap.data();
+    if (req.requester.role !== 'ADMIN') {
+      const assignId = subData.assignmentId;
+      if (!assignId) {
+        return res.status(403).json({ error: 'Chỉ giáo viên phụ trách bài tập hoặc quản trị viên mới được chấm bài này.' });
+      }
+      const assignSnap = await db.collection('assignments').doc(assignId).get();
+      if (!assignSnap.exists || assignSnap.data()?.teacherId !== req.user.uid) {
+        return res.status(403).json({ error: 'Chỉ giáo viên phụ trách bài tập mới được chấm bài nộp này.' });
+      }
+    }
+
+    const numericScore = Number(req.body?.score);
+    if (!Number.isFinite(numericScore) || numericScore < 0 || numericScore > 10) {
+      return res.status(400).json({ error: 'Điểm số phải là số hợp lệ từ 0 đến 10.' });
+    }
+    const scoreStr = Number(numericScore.toFixed(1)).toString();
+    const feedback = typeof req.body?.feedback === 'string' && req.body.feedback.trim()
+      ? req.body.feedback.trim().slice(0, 2000)
+      : 'Đã hoàn thành tốt bài làm.';
+
+    const now = new Date().toISOString();
+    const updatePayload = {
+      status: 'graded',
+      score: scoreStr,
+      feedback,
+      gradedBy: req.requester.displayName,
+      gradedById: req.user.uid,
+      gradedAt: now,
+    };
+
+    await subRef.update(updatePayload);
+    return res.json({ id: subRef.id, ...subData, ...updatePayload });
+  } catch (err) {
+    console.error('PATCH /api/submissions/:id/grade error:', err?.message || err);
+    return res.status(500).json({ error: 'Không thể lưu điểm bài nộp.' });
+  }
+});
+
+// ==========================================
+// TEACHER ASSIGNMENTS & CLASSES
+// ==========================================
+app.post('/api/teacher/assignments', verifyBearerToken, requireTeacherOrAdmin, async (req, res) => {
+  try {
+    const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+    const type = typeof req.body?.type === 'string' ? req.body.type.trim() : 'Bài tập';
+    const duration = typeof req.body?.duration === 'string' ? req.body.duration.trim() : '45 phút';
+    const deadline = typeof req.body?.deadline === 'string' ? req.body.deadline.trim() : '';
+    const description = typeof req.body?.description === 'string' ? req.body.description.trim() : '';
+
+    if (title.length < 2 || title.length > 200) {
+      return res.status(400).json({ error: 'Tiêu đề bài tập phải từ 2 đến 200 ký tự.' });
+    }
+    if (!deadline || deadline.length > 40) {
+      return res.status(400).json({ error: 'Vui lòng chọn hạn nộp hợp lệ.' });
+    }
+
+    const now = new Date().toISOString();
+    const docData = {
+      title,
+      type: type.slice(0, 40) || 'Bài tập',
+      duration: duration.slice(0, 60) || '45 phút',
+      deadline,
+      description: description.slice(0, 1500),
+      teacherId: req.user.uid,
+      teacherName: req.requester.displayName,
+      createdAt: now,
+    };
+
+    const ref = await db.collection('assignments').add(docData);
+    return res.status(201).json({ id: ref.id, ...docData });
+  } catch (err) {
+    console.error('POST /api/teacher/assignments error:', err?.message || err);
+    return res.status(500).json({ error: 'Không thể tạo bài tập mới.' });
+  }
+});
+
+app.post('/api/teacher/classes', verifyBearerToken, requireTeacherOrAdmin, async (req, res) => {
+  try {
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    const courseTitle = typeof req.body?.courseTitle === 'string' ? req.body.courseTitle.trim() : '';
+    const schedule = typeof req.body?.schedule === 'string' ? req.body.schedule.trim() : '';
+    const location = typeof req.body?.location === 'string' ? req.body.location.trim() : '';
+    const mode = typeof req.body?.mode === 'string' ? req.body.mode.trim() : 'Trực tiếp';
+    const studentCount = Math.floor(Number(req.body?.studentCount));
+
+    if (name.length < 2 || name.length > 140 || !courseTitle || !schedule || !location) {
+      return res.status(400).json({ error: 'Vui lòng nhập đầy đủ tên lớp, khóa học, lịch học và địa điểm.' });
+    }
+    if (!Number.isInteger(studentCount) || studentCount < 0 || studentCount > 500) {
+      return res.status(400).json({ error: 'Sĩ số học viên phải từ 0 đến 500.' });
+    }
+
+    const now = new Date().toISOString();
+    const docData = {
+      name,
+      courseTitle: courseTitle.slice(0, 160),
+      schedule: schedule.slice(0, 160),
+      location: location.slice(0, 200),
+      mode: mode.slice(0, 60) || 'Trực tiếp',
+      studentCount,
+      teacherId: req.user.uid,
+      teacherName: req.requester.displayName,
+      createdAt: now,
+    };
+
+    const ref = await db.collection('classes').add(docData);
+    return res.status(201).json({ id: ref.id, ...docData });
+  } catch (err) {
+    console.error('POST /api/teacher/classes error:', err?.message || err);
+    return res.status(500).json({ error: 'Không thể tạo lớp học mới.' });
+  }
+});
+
+// ==========================================
+// AI PRONUNCIATION LAB
+// ==========================================
+app.get('/api/pronunciation/sentences', verifyBearerToken, (_req, res) => {
+  return res.json({ sentences: PRONUNCIATION_SENTENCES });
+});
+
+app.get('/api/pronunciation/attempts', verifyBearerToken, async (req, res) => {
+  try {
+    const snap = await db
+      .collection('pronunciationAttempts')
+      .where('ownerId', '==', req.user.uid)
+      .get();
+    const attempts = snap.docs
+      .map((d) => ({ id: d.id, ...d.data() }))
+      .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
+      .slice(0, 20);
+    return res.json({ attempts });
+  } catch (err) {
+    console.error('GET /api/pronunciation/attempts error:', err?.message || err);
+    return res.status(500).json({ error: 'Không thể tải lịch sử luyện phát âm.' });
+  }
+});
+
+app.post('/api/pronunciation/attempts', verifyBearerToken, async (req, res) => {
+  try {
+    const sentenceId = typeof req.body?.sentenceId === 'string' ? req.body.sentenceId.trim() : '';
+    const transcript = typeof req.body?.transcript === 'string' ? req.body.transcript.trim().slice(0, 500) : '';
+    const confidence = Number(req.body?.confidence);
+
+    const target = PRONUNCIATION_SENTENCES.find((s) => s.id === sentenceId);
+    if (!target) {
+      return res.status(404).json({ error: 'Không tìm thấy câu mẫu.' });
+    }
+    if (!transcript) {
+      return res.status(400).json({ error: 'Không nhận được giọng đọc. Vui lòng thử lại.' });
+    }
+
+    const graded = scorePronunciation(target.text, transcript, confidence);
+    const now = new Date().toISOString();
+    const attemptData = {
+      ownerId: req.user.uid,
+      sentenceId: target.id,
+      sentence: target.text,
+      transcript,
+      accuracy: graded.accuracy,
+      score: graded.score,
+      createdAt: now,
+    };
+
+    const ref = await db.collection('pronunciationAttempts').add(attemptData);
+
+    // Bump streak at most once per calendar day (UTC+7)
+    const userRef = db.collection('users').doc(req.user.uid);
+    const userSnap = await userRef.get();
+    const userData = userSnap.exists ? userSnap.data() : {};
+    const todayKey = getTodayDateKey();
+    const lastStreakDate = userData.lastActivityDate || '';
+    const nextStreak =
+      lastStreakDate === todayKey
+        ? Math.max(1, Number(userData.streakDays || 1))
+        : Math.min(10000, Math.max(1, Number(userData.streakDays || 0) + 1));
+    const nextProgress = Math.min(100, Number(userData.courseProgress || 0) + (graded.score >= 70 ? 2 : 1));
+
+    await userRef.set(
+      {
+        streakDays: nextStreak,
+        courseProgress: nextProgress,
+        lastActivityDate: todayKey,
+        updatedAt: now,
+      },
+      { merge: true }
+    );
+
+    return res.status(201).json({
+      attempt: { id: ref.id, ...attemptData },
+      words: graded.words,
+      streakDays: nextStreak,
+      courseProgress: nextProgress,
+    });
+  } catch (err) {
+    console.error('POST /api/pronunciation/attempts error:', err?.message || err);
+    return res.status(500).json({ error: 'Không thể lưu kết quả luyện phát âm.' });
+  }
+});
+
+// ==========================================
+// TUITION PAYMENT & ORDERS (QR TRANSFER)
+// ==========================================
+app.get('/api/payment/config', async (_req, res) => {
+  try {
+    const snap = await db.collection('settings').doc('payment').get();
+    if (!snap.exists) {
+      return res.json({ configured: false });
+    }
+    const data = snap.data();
+    if (!data.bankBin || !data.accountNo || !data.accountName) {
+      return res.json({ configured: false });
+    }
+    return res.json({
+      configured: true,
+      bankBin: data.bankBin,
+      bankName: data.bankName || '',
+      accountNo: data.accountNo,
+      accountName: data.accountName,
+      note: data.note || '',
+    });
+  } catch (err) {
+    console.error('GET /api/payment/config error:', err?.message || err);
+    return res.status(500).json({ error: 'Không thể tải cấu hình thanh toán.' });
+  }
+});
+
+app.put('/api/admin/payment-config', verifyBearerToken, requireAdmin, async (req, res) => {
+  try {
+    const bankBin = typeof req.body?.bankBin === 'string' ? req.body.bankBin.trim() : '';
+    const bankName = typeof req.body?.bankName === 'string' ? req.body.bankName.trim() : '';
+    const accountNo = typeof req.body?.accountNo === 'string' ? req.body.accountNo.trim() : '';
+    const accountName = typeof req.body?.accountName === 'string' ? req.body.accountName.trim().toUpperCase() : '';
+    const note = typeof req.body?.note === 'string' ? req.body.note.trim() : '';
+
+    if (!/^[0-9]{4,12}$/.test(bankBin)) {
+      return res.status(400).json({ error: 'Mã BIN ngân hàng phải gồm 4-12 chữ số (ví dụ: 970436).' });
+    }
+    if (!bankName || bankName.length > 120) {
+      return res.status(400).json({ error: 'Vui lòng nhập tên ngân hàng.' });
+    }
+    if (!/^[0-9A-Za-z]{4,30}$/.test(accountNo)) {
+      return res.status(400).json({ error: 'Số tài khoản không hợp lệ.' });
+    }
+    if (!accountName || accountName.length > 120) {
+      return res.status(400).json({ error: 'Vui lòng nhập tên chủ tài khoản.' });
+    }
+
+    const payload = {
+      bankBin,
+      bankName,
+      accountNo,
+      accountName,
+      note: note.slice(0, 300),
+      updatedAt: new Date().toISOString(),
+    };
+    await db.collection('settings').doc('payment').set(payload);
+    return res.json({ configured: true, ...payload });
+  } catch (err) {
+    console.error('PUT /api/admin/payment-config error:', err?.message || err);
+    return res.status(500).json({ error: 'Không thể lưu cấu hình thanh toán.' });
+  }
+});
+
+app.post('/api/orders', verifyBearerToken, async (req, res) => {
+  try {
+    await ensureSeeded();
+    const courseId = typeof req.body?.courseId === 'string' ? req.body.courseId.trim() : '';
+    if (!courseId) {
+      return res.status(400).json({ error: 'Thiếu mã khóa học.' });
+    }
+    const courseSnap = await db.collection('courses').doc(courseId).get();
+    if (!courseSnap.exists) {
+      return res.status(404).json({ error: 'Không tìm thấy khóa học.' });
+    }
+    const course = courseSnap.data();
+    const amount = parseVndAmount(course.price);
+    if (amount <= 0) {
+      return res.status(400).json({ error: 'Khóa học này chưa có mức học phí hợp lệ để thanh toán trực tuyến.' });
+    }
+
+    const requester = await getRequesterProfile(req);
+    let code = generateOrderCode();
+    const dupCheck = await db.collection('orders').where('code', '==', code).limit(1).get();
+    if (!dupCheck.empty) {
+      code = generateOrderCode();
+    }
+
+    const now = new Date().toISOString();
+    const orderData = {
+      ownerId: req.user.uid,
+      studentName: requester.displayName,
+      email: (req.user.email || '').slice(0, 200),
+      courseId: courseSnap.id,
+      courseTitle: course.title,
+      amount,
+      code,
+      status: 'pending',
+      createdAt: now,
+    };
+    const ref = await db.collection('orders').add(orderData);
+    return res.status(201).json({ id: ref.id, ...orderData });
+  } catch (err) {
+    console.error('POST /api/orders error:', err?.message || err);
+    return res.status(500).json({ error: 'Không thể tạo đơn đăng ký học phí.' });
+  }
+});
+
+app.get('/api/orders/mine', verifyBearerToken, async (req, res) => {
+  try {
+    const snap = await db.collection('orders').where('ownerId', '==', req.user.uid).get();
+    const orders = snap.docs
+      .map((d) => ({ id: d.id, ...d.data() }))
+      .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+    return res.json({ orders });
+  } catch (err) {
+    console.error('GET /api/orders/mine error:', err?.message || err);
+    return res.status(500).json({ error: 'Không thể tải danh sách đơn học phí.' });
+  }
+});
+
+app.patch('/api/orders/:id/notify', verifyBearerToken, async (req, res) => {
+  try {
+    const ref = db.collection('orders').doc(req.params.id);
+    const snap = await ref.get();
+    if (!snap.exists) {
+      return res.status(404).json({ error: 'Không tìm thấy đơn hàng.' });
+    }
+    const data = snap.data();
+    if (data.ownerId !== req.user.uid) {
+      return res.status(403).json({ error: 'Bạn không có quyền thao tác đơn hàng này.' });
+    }
+    if (data.status === 'paid' || data.status === 'cancelled') {
+      return res.json({ id: ref.id, ...data });
+    }
+    const notifiedAt = new Date().toISOString();
+    await ref.update({ status: 'awaiting_confirmation', notifiedAt });
+    return res.json({ id: ref.id, ...data, status: 'awaiting_confirmation', notifiedAt });
+  } catch (err) {
+    console.error('PATCH /api/orders/:id/notify error:', err?.message || err);
+    return res.status(500).json({ error: 'Không thể cập nhật trạng thái chuyển khoản.' });
+  }
+});
+
+app.get('/api/admin/orders', verifyBearerToken, requireAdmin, async (_req, res) => {
+  try {
+    const snap = await db.collection('orders').get();
+    const orders = snap.docs
+      .map((d) => ({ id: d.id, ...d.data() }))
+      .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+    return res.json({ orders });
+  } catch (err) {
+    console.error('GET /api/admin/orders error:', err?.message || err);
+    return res.status(500).json({ error: 'Không thể tải danh sách đơn thanh toán.' });
+  }
+});
+
+app.patch('/api/admin/orders/:id', verifyBearerToken, requireAdmin, async (req, res) => {
+  try {
+    const status = req.body?.status;
+    if (!['paid', 'cancelled'].includes(status)) {
+      return res.status(400).json({ error: 'Trạng thái đơn hàng không hợp lệ.' });
+    }
+    const ref = db.collection('orders').doc(req.params.id);
+    const snap = await ref.get();
+    if (!snap.exists) {
+      return res.status(404).json({ error: 'Không tìm thấy đơn hàng.' });
+    }
+    const order = snap.data();
+    const now = new Date().toISOString();
+    const updateData = status === 'paid' ? { status, paidAt: now } : { status, cancelledAt: now };
+    await ref.update(updateData);
+
+    if (status === 'paid' && order.ownerId && order.courseTitle) {
+      await db
+        .collection('users')
+        .doc(order.ownerId)
+        .set({ enrolledCourseTitle: order.courseTitle, updatedAt: now }, { merge: true });
+    }
+
+    return res.json({ id: ref.id, ...order, ...updateData });
+  } catch (err) {
+    console.error('PATCH /api/admin/orders/:id error:', err?.message || err);
+    return res.status(500).json({ error: 'Không thể cập nhật đơn hàng.' });
+  }
+});
+
 app.get('/api/admin/overview', verifyBearerToken, requireAdmin, async (_req, res) => {
   try {
     await ensureSeeded();
-    const [usersSnap, coursesSnap, consultationsSnap, submissionsSnap, assignmentsSnap, attemptsSnap] =
+    const [usersSnap, coursesSnap, consultationsSnap, submissionsSnap, assignmentsSnap, attemptsSnap, ordersSnap] =
       await Promise.all([
         db.collection('users').get(),
         db.collection('courses').get(),
@@ -352,6 +920,7 @@ app.get('/api/admin/overview', verifyBearerToken, requireAdmin, async (_req, res
         db.collection('submissions').get(),
         db.collection('assignments').get(),
         db.collection('examAttempts').get(),
+        db.collection('orders').get(),
       ]);
 
     const users = usersSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
@@ -359,10 +928,14 @@ app.get('/api/admin/overview', verifyBearerToken, requireAdmin, async (_req, res
     const courses = coursesSnap.docs
       .map((d) => ({ id: d.id, ...d.data() }))
       .sort((a, b) => (a.order || 0) - (b.order || 0));
+    const orders = ordersSnap.docs
+      .map((d) => ({ id: d.id, ...d.data() }))
+      .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
 
     const pendingSubmissions = submissionsSnap.docs.filter((d) => d.data()?.status === 'pending').length;
     const newConsultations = consultations.filter((c) => c.status === 'Mới').length;
     const teacherCount = users.filter((u) => u.role === 'TEACHER' || u.role === 'ADMIN').length;
+    const awaitingOrders = orders.filter((o) => o.status === 'awaiting_confirmation').length;
 
     return res.json({
       stats: {
@@ -374,10 +947,12 @@ app.get('/api/admin/overview', verifyBearerToken, requireAdmin, async (_req, res
         totalAssignments: assignmentsSnap.size,
         pendingSubmissions,
         totalExamAttempts: attemptsSnap.size,
+        awaitingOrders,
       },
       users,
       consultations,
       courses,
+      orders,
     });
   } catch (err) {
     console.error('GET /api/admin/overview error:', err?.message || err);

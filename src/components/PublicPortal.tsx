@@ -25,6 +25,7 @@ interface PublicPortalProps {
   userProfile: UserProfile | null;
   onOpenLms: (preferredView?: 'student' | 'teacher' | 'admin') => void;
   onStartTrialExam: () => void;
+  onEnrollCourse: (course: Course) => void;
   showToast: (msg: string, type?: 'success' | 'warning') => void;
 }
 
@@ -35,6 +36,7 @@ export function PublicPortal({
   userProfile,
   onOpenLms,
   onStartTrialExam,
+  onEnrollCourse,
   showToast,
 }: PublicPortalProps) {
   const [selectedCategory, setSelectedCategory] = useState<string>('Tất cả');
@@ -336,16 +338,25 @@ export function PublicPortal({
                     ))}
                   </ul>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setConsultError(null);
-                      setConsultModalCourse(course.title);
-                    }}
-                    className="w-full rounded-xl bg-slate-900 hover:bg-[#1E3A8A] text-white font-bold py-2.5 text-sm transition flex items-center justify-center gap-2 cursor-pointer"
-                  >
-                    Đăng ký tư vấn <ChevronRight className="h-4 w-4" />
-                  </button>
+                  <div className="space-y-2">
+                    <button
+                      type="button"
+                      onClick={() => onEnrollCourse(course)}
+                      className="w-full rounded-xl bg-[#0D9488] hover:bg-teal-600 text-white font-bold py-2.5 text-sm transition flex items-center justify-center gap-2 cursor-pointer shadow-sm"
+                    >
+                      Đăng ký &amp; Thanh toán <ChevronRight className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConsultError(null);
+                        setConsultModalCourse(course.title);
+                      }}
+                      className="w-full rounded-xl border border-slate-200 hover:border-[#1E3A8A] text-slate-700 hover:text-[#1E3A8A] font-semibold py-2 text-xs transition cursor-pointer"
+                    >
+                      Đăng ký tư vấn miễn phí
+                    </button>
+                  </div>
                 </div>
               </div>
             ))}

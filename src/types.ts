@@ -114,6 +114,9 @@ export interface Submission {
   score: string;
   feedback: string;
   gradedBy?: string;
+  gradedById?: string;
+  hasAudio?: boolean;
+  audioDurationSec?: number;
   submittedAt: string;
   gradedAt?: string;
 }
@@ -129,6 +132,54 @@ export interface Consultation {
   updatedAt?: string;
 }
 
+export interface PronunciationSentence {
+  id: string;
+  level: string;
+  text: string;
+  meaning: string;
+  tip: string;
+}
+
+export interface PronunciationWordResult {
+  word: string;
+  correct: boolean;
+}
+
+export interface PronunciationAttempt {
+  id: string;
+  ownerId: string;
+  sentenceId: string;
+  sentence: string;
+  transcript: string;
+  accuracy: number;
+  score: number;
+  createdAt: string;
+}
+
+export interface PaymentConfig {
+  configured: boolean;
+  bankBin?: string;
+  bankName?: string;
+  accountNo?: string;
+  accountName?: string;
+  note?: string;
+}
+
+export interface TuitionOrder {
+  id: string;
+  ownerId: string;
+  studentName: string;
+  email?: string;
+  courseId: string;
+  courseTitle: string;
+  amount: number;
+  code: string;
+  status: 'pending' | 'awaiting_confirmation' | 'paid' | 'cancelled';
+  createdAt: string;
+  notifiedAt?: string;
+  paidAt?: string;
+}
+
 export interface AdminStats {
   totalUsers: number;
   teacherCount: number;
@@ -138,4 +189,5 @@ export interface AdminStats {
   totalAssignments: number;
   pendingSubmissions: number;
   totalExamAttempts: number;
+  awaitingOrders?: number;
 }
