@@ -314,42 +314,47 @@ export function TeacherDashboard({
                   Hiện có <strong>{pendingCount}</strong> bài nộp đang chờ chấm điểm.
                 </p>
               </div>
-              <div className="flex flex-wrap gap-2">
-                {[
-                  { id: 'mine', label: 'Bài của lớp tôi' },
-                  { id: 'all', label: 'Tất cả bài nộp' },
-                ].map((sc) => (
-                  <button
-                    key={sc.id}
-                    type="button"
-                    onClick={() => setScopeFilter(sc.id as typeof scopeFilter)}
-                    className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition cursor-pointer ${
-                      scopeFilter === sc.id
-                        ? 'bg-[#0D9488] text-white'
-                        : 'bg-white text-slate-600 border border-slate-200 hover:border-slate-400'
-                    }`}
-                  >
-                    {sc.label}
-                  </button>
-                ))}
-                {[
-                  { id: 'all', label: 'Tất cả' },
-                  { id: 'pending', label: `Chờ chấm (${pendingCount})` },
-                  { id: 'graded', label: 'Đã chấm' },
-                ].map((f) => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    onClick={() => setStatusFilter(f.id as typeof statusFilter)}
-                    className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition cursor-pointer ${
-                      statusFilter === f.id
-                        ? 'bg-[#1E3A8A] text-white'
-                        : 'bg-white text-slate-600 border border-slate-200 hover:border-slate-400'
-                    }`}
-                  >
-                    {f.label}
-                  </button>
-                ))}
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="flex items-center gap-1.5 bg-white border border-slate-200 rounded-full p-1">
+                  {[
+                    { id: 'mine', label: 'Lớp tôi phụ trách' },
+                    { id: 'all', label: 'Mọi lớp' },
+                  ].map((sc) => (
+                    <button
+                      key={sc.id}
+                      type="button"
+                      onClick={() => setScopeFilter(sc.id as typeof scopeFilter)}
+                      className={`px-3 py-1 rounded-full text-xs font-bold transition cursor-pointer ${
+                        scopeFilter === sc.id
+                          ? 'bg-[#0D9488] text-white'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {sc.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="h-5 w-px bg-slate-300 hidden sm:block" />
+                <div className="flex items-center gap-1.5 bg-white border border-slate-200 rounded-full p-1">
+                  {[
+                    { id: 'all', label: 'Tất cả' },
+                    { id: 'pending', label: `Chờ chấm (${pendingCount})` },
+                    { id: 'graded', label: 'Đã chấm' },
+                  ].map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setStatusFilter(f.id as typeof statusFilter)}
+                      className={`px-3 py-1 rounded-full text-xs font-bold transition cursor-pointer ${
+                        statusFilter === f.id
+                          ? 'bg-[#1E3A8A] text-white'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
 

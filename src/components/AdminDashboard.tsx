@@ -56,6 +56,7 @@ export function AdminDashboard({
     note: 'Chuyển khoản đúng mã đơn để trung tâm kích hoạt khóa học nhanh nhất.',
   });
   const [savingPayment, setSavingPayment] = useState(false);
+  const [previewQr, setPreviewQr] = useState(false);
 
   const [newCourse, setNewCourse] = useState({
     title: '',
@@ -581,55 +582,73 @@ export function AdminDashboard({
                 <Plus className="h-5 w-5 text-[#0D9488]" /> Thêm khóa học mới
               </h2>
               <form onSubmit={handleAddCourse} className="space-y-3.5">
-                <input
-                  type="text"
-                  required
-                  placeholder="Tên khóa học (VD: TOEIC 750+ Cấp tốc)"
-                  value={newCourse.title}
-                  onChange={(e) => setNewCourse({ ...newCourse, title: e.target.value })}
-                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm outline-none focus:border-[#1E3A8A]"
-                />
-                <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Tên khóa học *</label>
                   <input
                     type="text"
                     required
-                    placeholder="Học phí (VD: 5.900.000 đ)"
-                    value={newCourse.price}
-                    onChange={(e) => setNewCourse({ ...newCourse, price: e.target.value })}
-                    className="rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none"
-                  />
-                  <input
-                    type="text"
-                    required
-                    placeholder="Thời lượng (VD: 24 buổi)"
-                    value={newCourse.sessions}
-                    onChange={(e) => setNewCourse({ ...newCourse, sessions: e.target.value })}
-                    className="rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none"
+                    placeholder="VD: TOEIC 750+ Cấp tốc"
+                    value={newCourse.title}
+                    onChange={(e) => setNewCourse({ ...newCourse, title: e.target.value })}
+                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm outline-none focus:border-[#1E3A8A]"
                   />
                 </div>
                 <div className="grid grid-cols-2 gap-3">
-                  <input
-                    type="text"
-                    placeholder="Danh mục (Chứng chỉ)"
-                    value={newCourse.category}
-                    onChange={(e) => setNewCourse({ ...newCourse, category: e.target.value })}
-                    className="rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none"
-                  />
-                  <input
-                    type="text"
-                    placeholder="Trình độ"
-                    value={newCourse.level}
-                    onChange={(e) => setNewCourse({ ...newCourse, level: e.target.value })}
-                    className="rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none"
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Học phí *</label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="VD: 5.900.000 đ"
+                      value={newCourse.price}
+                      onChange={(e) => setNewCourse({ ...newCourse, price: e.target.value })}
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Thời lượng *</label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="VD: 24 buổi"
+                      value={newCourse.sessions}
+                      onChange={(e) => setNewCourse({ ...newCourse, sessions: e.target.value })}
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Danh mục</label>
+                    <input
+                      type="text"
+                      placeholder="Chứng chỉ"
+                      value={newCourse.category}
+                      onChange={(e) => setNewCourse({ ...newCourse, category: e.target.value })}
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Trình độ</label>
+                    <input
+                      type="text"
+                      placeholder="Cơ bản - Nâng cao"
+                      value={newCourse.level}
+                      onChange={(e) => setNewCourse({ ...newCourse, level: e.target.value })}
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Quyền lợi nổi bật</label>
+                  <textarea
+                    rows={3}
+                    placeholder="Mỗi dòng 1 ý"
+                    value={newCourse.featuresText}
+                    onChange={(e) => setNewCourse({ ...newCourse, featuresText: e.target.value })}
+                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm outline-none"
                   />
                 </div>
-                <textarea
-                  rows={3}
-                  placeholder="Quyền lợi nổi bật (mỗi dòng 1 ý)"
-                  value={newCourse.featuresText}
-                  onChange={(e) => setNewCourse({ ...newCourse, featuresText: e.target.value })}
-                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm outline-none"
-                />
                 <button
                   type="submit"
                   disabled={savingCourse}
@@ -681,9 +700,15 @@ export function AdminDashboard({
               </p>
               <form onSubmit={handleSavePaymentConfig} className="space-y-3">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Ngân hàng nhanh</label>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Chọn nhanh ngân hàng</label>
                   <select
-                    value={paymentForm.bankBin}
+                    value={
+                      ['970436', '970407', '970422', '970416', '970418', '970415', '970432', '970423'].includes(
+                        paymentForm.bankBin
+                      )
+                        ? paymentForm.bankBin
+                        : ''
+                    }
                     onChange={(e) => {
                       const map: Record<string, string> = {
                         '970436': 'Vietcombank',
@@ -696,6 +721,7 @@ export function AdminDashboard({
                         '970423': 'TPBank',
                       };
                       const bin = e.target.value;
+                      if (!bin) return;
                       setPaymentForm({
                         ...paymentForm,
                         bankBin: bin,
@@ -704,64 +730,112 @@ export function AdminDashboard({
                     }}
                     className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white outline-none"
                   >
-                    <option value="970436">Vietcombank (970436)</option>
-                    <option value="970407">Techcombank (970407)</option>
-                    <option value="970422">MBBank (970422)</option>
-                    <option value="970416">ACB (970416)</option>
-                    <option value="970418">BIDV (970418)</option>
-                    <option value="970415">VietinBank (970415)</option>
-                    <option value="970432">VPBank (970432)</option>
-                    <option value="970423">TPBank (970423)</option>
+                    <option value="970436">Vietcombank (BIN: 970436)</option>
+                    <option value="970407">Techcombank (BIN: 970407)</option>
+                    <option value="970422">MBBank (BIN: 970422)</option>
+                    <option value="970416">ACB (BIN: 970416)</option>
+                    <option value="970418">BIDV (BIN: 970418)</option>
+                    <option value="970415">VietinBank (BIN: 970415)</option>
+                    <option value="970432">VPBank (BIN: 970432)</option>
+                    <option value="970423">TPBank (BIN: 970423)</option>
+                    <option value="">Ngân hàng khác (tự nhập mã BIN)</option>
                   </select>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Mã BIN *</label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="VD: 970436"
+                      value={paymentForm.bankBin}
+                      onChange={(e) => setPaymentForm({ ...paymentForm, bankBin: e.target.value.trim() })}
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Tên ngân hàng *</label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Vietcombank"
+                      value={paymentForm.bankName}
+                      onChange={(e) => setPaymentForm({ ...paymentForm, bankName: e.target.value })}
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Số tài khoản (không gồm mã BIN) *
+                  </label>
                   <input
                     type="text"
                     required
-                    placeholder="Mã BIN"
-                    value={paymentForm.bankBin}
-                    onChange={(e) => setPaymentForm({ ...paymentForm, bankBin: e.target.value })}
-                    className="rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none"
+                    placeholder="VD: 0451001719566"
+                    value={paymentForm.accountNo}
+                    onChange={(e) => setPaymentForm({ ...paymentForm, accountNo: e.target.value.trim() })}
+                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm font-mono outline-none"
                   />
+                  {paymentForm.bankBin &&
+                    paymentForm.accountNo.length > 14 &&
+                    paymentForm.accountNo.startsWith(paymentForm.bankBin) && (
+                      <p className="text-[11px] text-amber-700 font-semibold mt-1">
+                        Lưu ý: Số tài khoản đang bắt đầu bằng mã BIN ({paymentForm.bankBin}). Thầy kiểm tra xem có bị lặp mã BIN ở đầu không nhé!
+                      </p>
+                    )}
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Tên chủ tài khoản (không dấu) *</label>
                   <input
                     type="text"
                     required
-                    placeholder="Tên ngân hàng"
-                    value={paymentForm.bankName}
-                    onChange={(e) => setPaymentForm({ ...paymentForm, bankName: e.target.value })}
-                    className="rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none"
+                    placeholder="VD: TRAN MINH HA"
+                    value={paymentForm.accountName}
+                    onChange={(e) => setPaymentForm({ ...paymentForm, accountName: e.target.value.toUpperCase() })}
+                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm outline-none"
                   />
                 </div>
-                <input
-                  type="text"
-                  required
-                  placeholder="Số tài khoản nhận học phí *"
-                  value={paymentForm.accountNo}
-                  onChange={(e) => setPaymentForm({ ...paymentForm, accountNo: e.target.value })}
-                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm outline-none"
-                />
-                <input
-                  type="text"
-                  required
-                  placeholder="Tên chủ tài khoản (VD: CONG TY TNHH NAHA) *"
-                  value={paymentForm.accountName}
-                  onChange={(e) => setPaymentForm({ ...paymentForm, accountName: e.target.value.toUpperCase() })}
-                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm outline-none"
-                />
-                <textarea
-                  rows={2}
-                  placeholder="Ghi chú hiển thị trên màn hình QR"
-                  value={paymentForm.note}
-                  onChange={(e) => setPaymentForm({ ...paymentForm, note: e.target.value })}
-                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm outline-none"
-                />
-                <button
-                  type="submit"
-                  disabled={savingPayment}
-                  className="w-full rounded-xl bg-[#0D9488] hover:bg-teal-600 disabled:opacity-60 text-white font-bold py-2.5 text-sm transition cursor-pointer"
-                >
-                  {savingPayment ? 'Đang lưu...' : 'Lưu thông tin ngân hàng'}
-                </button>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Ghi chú cho học viên</label>
+                  <textarea
+                    rows={2}
+                    placeholder="Ghi chú hiển thị trên màn hình QR"
+                    value={paymentForm.note}
+                    onChange={(e) => setPaymentForm({ ...paymentForm, note: e.target.value })}
+                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm outline-none"
+                  />
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="submit"
+                    disabled={savingPayment}
+                    className="flex-1 rounded-xl bg-[#0D9488] hover:bg-teal-600 disabled:opacity-60 text-white font-bold py-2.5 text-sm transition cursor-pointer"
+                  >
+                    {savingPayment ? 'Đang lưu...' : 'Lưu thông tin'}
+                  </button>
+                  {paymentForm.bankBin && paymentForm.accountNo && paymentForm.accountName && (
+                    <button
+                      type="button"
+                      onClick={() => setPreviewQr((v) => !v)}
+                      className="rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-700 font-bold px-3 py-2.5 text-xs transition cursor-pointer"
+                    >
+                      {previewQr ? 'Ẩn QR' : 'Thử QR'}
+                    </button>
+                  )}
+                </div>
+                {previewQr && paymentForm.bankBin && paymentForm.accountNo && paymentForm.accountName && (
+                  <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 text-center space-y-1.5">
+                    <p className="text-[11px] font-bold text-slate-600">
+                      Quét thử 10.000 đ để kiểm tra đúng tài khoản:
+                    </p>
+                    <img
+                      src={`https://img.vietqr.io/image/${paymentForm.bankBin}-${paymentForm.accountNo}-compact2.png?amount=10000&addInfo=TESTQR&accountName=${encodeURIComponent(paymentForm.accountName)}`}
+                      alt="Mã QR kiểm tra"
+                      className="w-44 mx-auto rounded-lg bg-white border border-slate-200"
+                    />
+                  </div>
+                )}
               </form>
             </div>
 
