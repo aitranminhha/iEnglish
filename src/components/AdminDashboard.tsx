@@ -1,0 +1,590 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  BarChart3,
+  BookOpen,
+  GraduationCap,
+  LogOut,
+  MessageSquare,
+  PenTool,
+  Plus,
+  RefreshCw,
+  Trash2,
+  UserCheck,
+  Users,
+} from 'lucide-react';
+import { IELogo } from './IELogo';
+import { auth } from '../lib/firebase';
+import type {
+  AdminStats,
+  AppView,
+  Consultation,
+  Course,
+  UserProfile,
+  UserRole,
+} from '../types';
+
+interface AdminDashboardProps {
+  profile: UserProfile;
+  onSwitchView: (view: AppView) => void;
+  onSignOut: () => void;
+  onCatalogMutated: () => void;
+  showToast: (msg: string, type?: 'success' | 'warning') => void;
+}
+
+export function AdminDashboard({
+  profile,
+  onSwitchView,
+  onSignOut,
+  onCatalogMutated,
+  showToast,
+}: AdminDashboardProps) {
+  const [tab, setTab] = useState<'consultations' | 'users' | 'courses'>('consultations');
+  const [loading, setLoading] = useState(true);
+  const [stats, setStats] = useState<AdminStats | null>(null);
+  const [consultations, setConsultations] = useState<Consultation[]>([]);
+  const [users, setUsers] = useState<UserProfile[]>([]);
+  const [courses, setCourses] = useState<Course[]>([]);
+  const [errorBanner, setErrorBanner] = useState<string | null>(null);
+
+  const [newCourse, setNewCourse] = useState({
+    title: '',
+    category: 'Chứng chỉ',
+    price: '',
+    sessions: '',
+    level: 'Cơ bản - Nâng cao',
+    badge: 'Khóa mới',
+    featuresText: '',
+  });
+  const [savingCourse, setSavingCourse] = useState(false);
+
+  const fetchOverview = useCallback(async () => {
+    const user = auth.currentUser;
+    if (!user) return;
+    setLoading(true);
+    setErrorBanner(null);
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch('/api/admin/overview', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setErrorBanner(data.error || 'Không thể tải dữ liệu quản trị.');
+        return;
+      }
+      setStats(data.stats);
+      setConsultations(data.consultations || []);
+      setUsers(data.users || []);
+      setCourses(data.courses || []);
+    } catch {
+      setErrorBanner('Lỗi kết nối khi tải dữ liệu quản trị.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void fetchOverview();
+  }, [fetchOverview]);
+
+  const updateConsultationStatus = async (id: string, status: Consultation['status']) => {
+    const user = auth.currentUser;
+    if (!user) return;
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch(`/api/admin/consultations/${id}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ status }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data.error || 'Không thể cập nhật trạng thái.', 'warning');
+        return;
+      }
+      setConsultations((prev) => prev.map((c) => (c.id === id ? { ...c, status } : c)));
+      showToast(`Đã cập nhật trạng thái: ${status}.`);
+    } catch {
+      showToast('Không thể cập nhật trạng thái lúc này.', 'warning');
+    }
+  };
+
+  const updateUserRole = async (uid: string, role: UserRole) => {
+    const user = auth.currentUser;
+    if (!user) return;
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch(`/api/admin/users/${uid}/role`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ role }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data.error || 'Không thể cập nhật vai trò.', 'warning');
+        return;
+      }
+      setUsers((prev) => prev.map((u) => (u.uid === uid ? { ...u, role } : u)));
+      showToast(`Đã cập nhật vai trò người dùng thành ${role}.`);
+    } catch {
+      showToast('Lỗi khi cập nhật vai trò người dùng.', 'warning');
+    }
+  };
+
+  const handleAddCourse = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const user = auth.currentUser;
+    if (!user || savingCourse) return;
+    setSavingCourse(true);
+    try {
+      const token = await user.getIdToken();
+      const features = newCourse.featuresText
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean);
+      const res = await fetch('/api/admin/courses', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          title: newCourse.title,
+          category: newCourse.category,
+          price: newCourse.price,
+          sessions: newCourse.sessions,
+          level: newCourse.level,
+          badge: newCourse.badge,
+          features,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data.error || 'Không thể thêm khóa học.', 'warning');
+        return;
+      }
+      setCourses((prev) => [...prev, data]);
+      setNewCourse({
+        title: '',
+        category: 'Chứng chỉ',
+        price: '',
+        sessions: '',
+        level: 'Cơ bản - Nâng cao',
+        badge: 'Khóa mới',
+        featuresText: '',
+      });
+      onCatalogMutated();
+      showToast('Đã thêm khóa học mới và đồng bộ ra Trang chủ!');
+    } catch {
+      showToast('Lỗi khi thêm khóa học.', 'warning');
+    } finally {
+      setSavingCourse(false);
+    }
+  };
+
+  const handleDeleteCourse = async (id: string, title: string) => {
+    const user = auth.currentUser;
+    if (!user) return;
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch(`/api/admin/courses/${id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) {
+        showToast('Không thể xóa khóa học.', 'warning');
+        return;
+      }
+      setCourses((prev) => prev.filter((c) => c.id !== id));
+      onCatalogMutated();
+      showToast(`Đã xóa khóa học: ${title}`);
+    } catch {
+      showToast('Lỗi khi xóa khóa học.', 'warning');
+    }
+  };
+
+  const kpis = [
+    {
+      label: 'Tài khoản LMS',
+      value: stats ? String(stats.totalUsers) : '—',
+      trend: `${stats?.teacherCount ?? 0} GV / Quản trị`,
+      icon: Users,
+      color: 'text-[#1E3A8A] bg-blue-100',
+    },
+    {
+      label: 'Yêu cầu tư vấn',
+      value: stats ? String(stats.totalConsultations) : '—',
+      trend: `${stats?.newConsultations ?? 0} yêu cầu mới chưa xử lý`,
+      icon: MessageSquare,
+      color: 'text-[#F59E0B] bg-amber-100',
+    },
+    {
+      label: 'Khóa học đang mở',
+      value: stats ? String(stats.totalCourses) : '—',
+      trend: 'Hiển thị trực tiếp trang chủ',
+      icon: BookOpen,
+      color: 'text-[#0D9488] bg-teal-100',
+    },
+    {
+      label: 'Hoạt động học tập',
+      value: stats ? String(stats.totalExamAttempts) : '—',
+      trend: `${stats?.pendingSubmissions ?? 0} bài tự luận chờ chấm`,
+      icon: BarChart3,
+      color: 'text-indigo-700 bg-indigo-100',
+    },
+  ];
+
+  return (
+    <div className="min-h-screen bg-slate-100 flex flex-col">
+      <header className="bg-[#1E3A8A] text-white px-6 py-4 flex flex-wrap items-center justify-between gap-4 shadow-md">
+        <div className="flex items-center gap-3">
+          <IELogo variant="dark" className="h-9 w-9 rounded-xl shadow" />
+          <div>
+            <h1 className="font-extrabold text-lg leading-none">iEnglish Admin Portal</h1>
+            <p className="text-xs text-blue-200 mt-0.5">
+              Trung tâm quản trị &amp; vận hành • {profile.email}
+            </p>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => onSwitchView('lms-teacher')}
+            className="rounded-lg bg-white/10 hover:bg-white/20 px-3.5 py-2 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
+          >
+            <PenTool className="h-3.5 w-3.5" /> Cổng Giáo viên
+          </button>
+          <button
+            type="button"
+            onClick={() => onSwitchView('lms-student')}
+            className="rounded-lg bg-white/10 hover:bg-white/20 px-3.5 py-2 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
+          >
+            <GraduationCap className="h-3.5 w-3.5" /> Cổng Học viên
+          </button>
+          <button
+            type="button"
+            onClick={() => onSwitchView('public')}
+            className="rounded-lg bg-[#0D9488] hover:bg-teal-600 px-3.5 py-2 text-xs font-bold transition cursor-pointer"
+          >
+            Trang chủ
+          </button>
+          <button
+            type="button"
+            onClick={onSignOut}
+            className="rounded-lg bg-slate-900/40 hover:bg-slate-900/70 px-3 py-2 text-xs font-semibold transition flex items-center gap-1 cursor-pointer"
+          >
+            <LogOut className="h-3.5 w-3.5" /> Đăng xuất
+          </button>
+        </div>
+      </header>
+
+      <main className="max-w-7xl w-full mx-auto p-5 sm:p-8 space-y-6">
+        {errorBanner && (
+          <div role="alert" className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700 font-medium">
+            {errorBanner}
+          </div>
+        )}
+
+        {/* KPI Cards */}
+        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-5">
+          {kpis.map((k, idx) => (
+            <div key={idx} className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+              <div className="flex items-center justify-between mb-3">
+                <span className="text-xs font-bold text-slate-500 uppercase">{k.label}</span>
+                <div className={`h-9 w-9 rounded-xl flex items-center justify-center ${k.color}`}>
+                  <k.icon className="h-5 w-5" />
+                </div>
+              </div>
+              <p className="text-2xl font-extrabold text-slate-900">{k.value}</p>
+              <p className="text-xs font-semibold text-teal-600 mt-1">{k.trend}</p>
+            </div>
+          ))}
+        </div>
+
+        {/* Sub-navigation */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap gap-2">
+            {[
+              { id: 'consultations', label: `Đăng ký tư vấn (${consultations.length})` },
+              { id: 'users', label: `Người dùng & Phân quyền (${users.length})` },
+              { id: 'courses', label: `Quản lý Khóa học (${courses.length})` },
+            ].map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setTab(item.id as typeof tab)}
+                className={`px-4 py-2.5 rounded-xl text-sm font-bold transition cursor-pointer ${
+                  tab === item.id
+                    ? 'bg-[#1E3A8A] text-white shadow-sm'
+                    : 'bg-white text-slate-600 border border-slate-200 hover:border-[#1E3A8A]'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => void fetchOverview()}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-white border border-slate-200 hover:border-slate-300 px-3.5 py-2 text-xs font-bold text-slate-700 cursor-pointer"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /> Làm mới
+          </button>
+        </div>
+
+        {/* Tab 1: Consultations */}
+        {tab === 'consultations' && (
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden animate-ie-fade">
+            <div className="p-6 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h2 className="text-lg font-extrabold text-[#1E3A8A]">
+                  Danh sách Đăng ký tư vấn từ Trang chủ
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Mọi đăng ký từ form tuyển sinh được đồng bộ ngay lập tức về trung tâm quản trị.
+                </p>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
+                  <tr>
+                    <th className="py-3.5 px-6 font-bold">Họ và tên</th>
+                    <th className="py-3.5 px-6 font-bold">Liên hệ</th>
+                    <th className="py-3.5 px-6 font-bold">Khóa học quan tâm</th>
+                    <th className="py-3.5 px-6 font-bold">Thời gian</th>
+                    <th className="py-3.5 px-6 font-bold">Trạng thái</th>
+                    <th className="py-3.5 px-6 font-bold text-right">Cập nhật</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {consultations.map((item) => (
+                    <tr key={item.id} className="hover:bg-slate-50">
+                      <td className="py-4 px-6 font-bold text-slate-900">{item.name}</td>
+                      <td className="py-4 px-6 text-slate-600">
+                        <div>{item.phone}</div>
+                        {item.email && <div className="text-xs text-slate-400">{item.email}</div>}
+                      </td>
+                      <td className="py-4 px-6 text-[#1E3A8A] font-medium">{item.course}</td>
+                      <td className="py-4 px-6 text-slate-500 text-xs">
+                        {new Date(item.createdAt).toLocaleString('vi-VN')}
+                      </td>
+                      <td className="py-4 px-6">
+                        <span
+                          className={`px-2.5 py-1 rounded-full text-xs font-bold ${
+                            item.status === 'Mới'
+                              ? 'bg-amber-100 text-amber-800'
+                              : item.status === 'Đã đăng ký'
+                              ? 'bg-blue-100 text-[#1E3A8A]'
+                              : 'bg-teal-100 text-teal-800'
+                          }`}
+                        >
+                          {item.status}
+                        </span>
+                      </td>
+                      <td className="py-4 px-6 text-right space-x-2">
+                        {item.status !== 'Đã liên hệ' && (
+                          <button
+                            type="button"
+                            onClick={() => void updateConsultationStatus(item.id, 'Đã liên hệ')}
+                            className="text-xs font-bold text-[#0D9488] hover:underline cursor-pointer"
+                          >
+                            Đã liên hệ
+                          </button>
+                        )}
+                        {item.status !== 'Đã đăng ký' && (
+                          <button
+                            type="button"
+                            onClick={() => void updateConsultationStatus(item.id, 'Đã đăng ký')}
+                            className="text-xs font-bold text-[#1E3A8A] hover:underline cursor-pointer"
+                          >
+                            Chốt ghi danh
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                  {consultations.length === 0 && (
+                    <tr>
+                      <td colSpan={6} className="py-8 text-center text-slate-400">
+                        Chưa có yêu cầu tư vấn nào.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* Tab 2: Users & RBAC */}
+        {tab === 'users' && (
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden animate-ie-fade">
+            <div className="p-6 border-b border-slate-200">
+              <h2 className="text-lg font-extrabold text-[#1E3A8A] flex items-center gap-2">
+                <UserCheck className="h-5 w-5 text-[#0D9488]" /> Quản lý Người dùng &amp; Phân quyền RBAC
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Phân quyền vai trò Học viên (STUDENT), Giáo viên (TEACHER) hoặc Quản trị viên (ADMIN).
+              </p>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
+                  <tr>
+                    <th className="py-3.5 px-6 font-bold">Họ và tên</th>
+                    <th className="py-3.5 px-6 font-bold">Email</th>
+                    <th className="py-3.5 px-6 font-bold">Streak / Tiến độ</th>
+                    <th className="py-3.5 px-6 font-bold">Vai trò hiện tại</th>
+                    <th className="py-3.5 px-6 font-bold text-right">Phân quyền</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {users.map((u) => (
+                    <tr key={u.uid} className="hover:bg-slate-50">
+                      <td className="py-4 px-6 font-bold text-slate-900">{u.displayName}</td>
+                      <td className="py-4 px-6 text-slate-600">{u.email}</td>
+                      <td className="py-4 px-6 text-xs text-slate-500">
+                        {u.streakDays || 0} ngày • {u.courseProgress || 0}%
+                      </td>
+                      <td className="py-4 px-6">
+                        <span
+                          className={`px-2.5 py-1 rounded-full text-xs font-bold ${
+                            u.role === 'ADMIN'
+                              ? 'bg-blue-100 text-[#1E3A8A]'
+                              : u.role === 'TEACHER'
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-teal-100 text-teal-800'
+                          }`}
+                        >
+                          {u.role}
+                        </span>
+                      </td>
+                      <td className="py-4 px-6 text-right">
+                        <select
+                          aria-label={`Chọn vai trò cho ${u.displayName}`}
+                          value={u.role}
+                          onChange={(e) => void updateUserRole(u.uid, e.target.value as UserRole)}
+                          className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-semibold bg-white outline-none"
+                        >
+                          <option value="STUDENT">STUDENT</option>
+                          <option value="TEACHER">TEACHER</option>
+                          <option value="ADMIN">ADMIN</option>
+                        </select>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* Tab 3: Courses */}
+        {tab === 'courses' && (
+          <div className="grid lg:grid-cols-3 gap-6 animate-ie-fade">
+            <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+              <h2 className="text-lg font-extrabold text-[#1E3A8A] mb-4 flex items-center gap-2">
+                <Plus className="h-5 w-5 text-[#0D9488]" /> Thêm khóa học mới
+              </h2>
+              <form onSubmit={handleAddCourse} className="space-y-3.5">
+                <input
+                  type="text"
+                  required
+                  placeholder="Tên khóa học (VD: TOEIC 750+ Cấp tốc)"
+                  value={newCourse.title}
+                  onChange={(e) => setNewCourse({ ...newCourse, title: e.target.value })}
+                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm outline-none focus:border-[#1E3A8A]"
+                />
+                <div className="grid grid-cols-2 gap-3">
+                  <input
+                    type="text"
+                    required
+                    placeholder="Học phí (VD: 5.900.000 đ)"
+                    value={newCourse.price}
+                    onChange={(e) => setNewCourse({ ...newCourse, price: e.target.value })}
+                    className="rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none"
+                  />
+                  <input
+                    type="text"
+                    required
+                    placeholder="Thời lượng (VD: 24 buổi)"
+                    value={newCourse.sessions}
+                    onChange={(e) => setNewCourse({ ...newCourse, sessions: e.target.value })}
+                    className="rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <input
+                    type="text"
+                    placeholder="Danh mục (Chứng chỉ)"
+                    value={newCourse.category}
+                    onChange={(e) => setNewCourse({ ...newCourse, category: e.target.value })}
+                    className="rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Trình độ"
+                    value={newCourse.level}
+                    onChange={(e) => setNewCourse({ ...newCourse, level: e.target.value })}
+                    className="rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none"
+                  />
+                </div>
+                <textarea
+                  rows={3}
+                  placeholder="Quyền lợi nổi bật (mỗi dòng 1 ý)"
+                  value={newCourse.featuresText}
+                  onChange={(e) => setNewCourse({ ...newCourse, featuresText: e.target.value })}
+                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={savingCourse}
+                  className="w-full rounded-xl bg-[#1E3A8A] hover:bg-blue-800 disabled:opacity-60 text-white font-bold py-2.5 text-sm transition cursor-pointer"
+                >
+                  {savingCourse ? 'Đang lưu...' : 'Thêm khóa học'}
+                </button>
+              </form>
+            </div>
+
+            <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+              <h2 className="text-lg font-extrabold text-slate-900 mb-4">
+                Danh mục khóa học hiện tại ({courses.length})
+              </h2>
+              <div className="space-y-3">
+                {courses.map((c) => (
+                  <div
+                    key={c.id}
+                    className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-3"
+                  >
+                    <div>
+                      <span className="text-[11px] font-bold uppercase text-[#0D9488]">{c.category}</span>
+                      <p className="font-bold text-slate-900">{c.title}</p>
+                      <p className="text-xs text-slate-500">
+                        {c.price} • {c.sessions} • {c.level}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteCourse(c.id, c.title)}
+                      className="inline-flex items-center gap-1 text-xs font-bold text-red-600 hover:bg-red-50 px-3 py-1.5 rounded-lg transition cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" /> Xóa
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}

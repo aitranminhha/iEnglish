@@ -1,0 +1,205 @@
+rules_version = '2';
+
+// Assumed Data Model (Firestore database: ienglish-db):
+// - users/{uid}: server-managed profile & RBAC role ('STUDENT'|'TEACHER'|'ADMIN'), streakDays (int), courseProgress (int), email (PII)
+// - courses/{courseId}: server-managed public course catalog (Admin API + /api/public/catalog)
+// - articles/{articleId}: server-managed study corner articles (/api/public/catalog)
+// - consultations/{consultationId}: server-only public inquiries (/api/consultations & Admin API)
+// - exams/{examId}: server-only timed exams containing authoritative answer keys (/api/exams & /api/exams/:id/submit)
+// - examAttempts/{attemptId}: server-authoritative graded exam attempts (written by POST /api/exams/:id/submit; read by owner or teacher/admin)
+// - classes/{classId}: active classes (studentCount is int, teacherId bound & immutable)
+// - assignments/{assignmentId}: teacher-published homework & tests (teacherId bound & immutable)
+// - submissions/{submissionId}: student essay/speaking submissions (ownerId bound & immutable, assignmentId parent verified, status=='pending' on create; graded by teacher/admin only)
+//
+// Access Matrix:
+// - users/{uid}: get: owner or admin; list: admin; create/update/delete: server-only (false)
+// - courses/{courseId}, articles/{articleId}, consultations/{consultationId}, exams/{examId}: client read/write: false (served & mutated via Express Admin SDK)
+// - examAttempts/{attemptId}: get/list: owner or teacher/admin; create/update: server-only (false); delete: admin
+// - classes/{classId}, assignments/{assignmentId}: get/list: authenticated; create: teacher/admin (teacherId == auth.uid); update/delete: admin or creator teacher
+// - submissions/{submissionId}: get/list: owner or teacher/admin; create: authenticated owner (status=='pending', ungraded, valid parent assignmentId); update: teacher/admin -> grading fields only with non-empty score/gradedBy/gradedAt; delete: admin
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isAuthenticated()
+        && request.auth.token.email == 'aitranminhha@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    function isTeacherOrAdmin() {
+      return isAdmin()
+        || (isAuthenticated()
+          && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+          && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', '') in ['TEACHER', 'ADMIN']);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isNonEmptyString(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    function isOptionalString(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isValidClassRoom(data) {
+      return data.keys().hasAll([
+          'name', 'courseTitle', 'schedule', 'location', 'mode',
+          'studentCount', 'teacherId', 'teacherName', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'name', 'courseTitle', 'schedule', 'location', 'mode',
+          'studentCount', 'teacherId', 'teacherName', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyString(data.name, 140)
+        && isNonEmptyString(data.courseTitle, 160)
+        && isNonEmptyString(data.schedule, 160)
+        && isNonEmptyString(data.location, 200)
+        && isNonEmptyString(data.mode, 60)
+        && data.studentCount is int && data.studentCount >= 0 && data.studentCount <= 500
+        && isNonEmptyString(data.teacherId, 128)
+        && isNonEmptyString(data.teacherName, 120)
+        && isNonEmptyString(data.createdAt, 64)
+        && (!('updatedAt' in data) || isOptionalString(data.updatedAt, 64));
+    }
+
+    function isValidAssignment(data) {
+      return data.keys().hasAll([
+          'title', 'type', 'duration', 'deadline', 'teacherId', 'teacherName', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'type', 'duration', 'deadline', 'description',
+          'teacherId', 'teacherName', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyString(data.title, 200)
+        && isNonEmptyString(data.type, 40)
+        && isNonEmptyString(data.duration, 60)
+        && isNonEmptyString(data.deadline, 40)
+        && (!('description' in data) || isOptionalString(data.description, 1500))
+        && isNonEmptyString(data.teacherId, 128)
+        && isNonEmptyString(data.teacherName, 120)
+        && isNonEmptyString(data.createdAt, 64)
+        && (!('updatedAt' in data) || isOptionalString(data.updatedAt, 64));
+    }
+
+    function isValidSubmission(data) {
+      return data.keys().hasAll([
+          'ownerId', 'studentName', 'assignmentTitle', 'content', 'status',
+          'score', 'feedback', 'submittedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'studentName', 'assignmentId', 'assignmentTitle', 'content',
+          'status', 'score', 'feedback', 'gradedBy', 'submittedAt', 'gradedAt', 'updatedAt'
+        ])
+        && isNonEmptyString(data.ownerId, 128)
+        && isNonEmptyString(data.studentName, 120)
+        && (!('assignmentId' in data) || isOptionalString(data.assignmentId, 128))
+        && isNonEmptyString(data.assignmentTitle, 200)
+        && isNonEmptyString(data.content, 5000)
+        && data.status in ['pending', 'graded']
+        && isOptionalString(data.score, 16)
+        && isOptionalString(data.feedback, 2000)
+        && (!('gradedBy' in data) || isOptionalString(data.gradedBy, 120))
+        && isNonEmptyString(data.submittedAt, 64)
+        && (!('gradedAt' in data) || isOptionalString(data.gradedAt, 64))
+        && (!('updatedAt' in data) || isOptionalString(data.updatedAt, 64));
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    match /courses/{courseId} {
+      allow read, write: if false;
+    }
+
+    match /articles/{articleId} {
+      allow read, write: if false;
+    }
+
+    match /consultations/{consultationId} {
+      allow read, write: if false;
+    }
+
+    match /exams/{examId} {
+      allow read, write: if false;
+    }
+
+    match /examAttempts/{attemptId} {
+      allow get, list: if isAuthenticated()
+        && (resource.data.ownerId == request.auth.uid || isTeacherOrAdmin());
+      allow create, update: if false;
+      allow delete: if isAdmin();
+    }
+
+    match /classes/{classId} {
+      allow get, list: if isAuthenticated();
+      allow create: if isTeacherOrAdmin()
+        && request.resource.data.teacherId == request.auth.uid
+        && isValidClassRoom(request.resource.data);
+      allow update: if isTeacherOrAdmin()
+        && (isAdmin() || resource.data.get('teacherId', '') == request.auth.uid)
+        && isValidClassRoom(request.resource.data)
+        && areImmutableFieldsUnchanged(['teacherId', 'createdAt']);
+      allow delete: if isAdmin() || (isTeacherOrAdmin() && resource.data.get('teacherId', '') == request.auth.uid);
+    }
+
+    match /assignments/{assignmentId} {
+      allow get, list: if isAuthenticated();
+      allow create: if isTeacherOrAdmin()
+        && request.resource.data.teacherId == request.auth.uid
+        && isValidAssignment(request.resource.data);
+      allow update: if isTeacherOrAdmin()
+        && (isAdmin() || resource.data.get('teacherId', '') == request.auth.uid)
+        && isValidAssignment(request.resource.data)
+        && areImmutableFieldsUnchanged(['teacherId', 'createdAt']);
+      allow delete: if isAdmin() || (isTeacherOrAdmin() && resource.data.get('teacherId', '') == request.auth.uid);
+    }
+
+    match /submissions/{submissionId} {
+      allow get, list: if isAuthenticated()
+        && (resource.data.ownerId == request.auth.uid || isTeacherOrAdmin());
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.score == ''
+        && request.resource.data.feedback == ''
+        && request.resource.data.get('gradedBy', '') == ''
+        && request.resource.data.get('gradedAt', '') == ''
+        && (!('assignmentId' in request.resource.data)
+          || request.resource.data.assignmentId == ''
+          || exists(/databases/$(database)/documents/assignments/$(request.resource.data.assignmentId)))
+        && isValidSubmission(request.resource.data);
+      allow update: if isTeacherOrAdmin()
+        && isValidSubmission(request.resource.data)
+        && request.resource.data.status == 'graded'
+        && isNonEmptyString(request.resource.data.score, 16)
+        && isNonEmptyString(request.resource.data.gradedBy, 120)
+        && isNonEmptyString(request.resource.data.gradedAt, 64)
+        && areImmutableFieldsUnchanged([
+          'ownerId', 'studentName', 'assignmentId', 'assignmentTitle', 'content', 'submittedAt'
+        ])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'score', 'feedback', 'gradedBy', 'gradedAt'
+        ]);
+      allow delete: if isAdmin();
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
