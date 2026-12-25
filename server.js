@@ -798,16 +798,46 @@ app.get('/api/teacher/lesson-plans', verifyBearerToken, requireTeacherOrAdmin, a
   }
 });
 
+function sanitizeLessonHtml(raw) {
+  return String(raw || '')
+    .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '')
+    .replace(/<iframe[\s\S]*?>[\s\S]*?<\/iframe>/gi, '')
+    .replace(/\son\w+="[^"]*"/gi, '')
+    .replace(/\son\w+='[^']*'/gi, '')
+    .replace(/javascript:/gi, '')
+    .slice(0, 16000);
+}
+
+const ALLOWED_LESSON_MIMES = new Set([
+  'application/pdf',
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+]);
+
 app.post('/api/teacher/lesson-plans', verifyBearerToken, requireTeacherOrAdmin, async (req, res) => {
   try {
     const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
     const lessonDate = typeof req.body?.lessonDate === 'string' ? req.body.lessonDate.trim() : '';
     const objectives = typeof req.body?.objectives === 'string' ? req.body.objectives.trim() : '';
-    const content = typeof req.body?.content === 'string' ? req.body.content.trim() : '';
+    const content = sanitizeLessonHtml(typeof req.body?.content === 'string' ? req.body.content.trim() : '');
     const homeworkNote = typeof req.body?.homeworkNote === 'string' ? req.body.homeworkNote.trim() : '';
+    const driveLink = typeof req.body?.driveLink === 'string' ? req.body.driveLink.trim().slice(0, 500) : '';
+
+    const attBase64 = typeof req.body?.attachmentBase64 === 'string' ? req.body.attachmentBase64.trim() : '';
+    const attName = typeof req.body?.attachmentName === 'string' ? req.body.attachmentName.trim().slice(0, 180) : '';
+    const attMime = typeof req.body?.attachmentMime === 'string' ? req.body.attachmentMime.trim() : '';
 
     if (title.length < 2 || title.length > 200 || !content) {
       return res.status(400).json({ error: 'Vui lòng nhập tiêu đề và nội dung giáo án.' });
+    }
+
+    if (attBase64) {
+      if (!ALLOWED_LESSON_MIMES.has(attMime)) {
+        return res.status(400).json({ error: 'Chỉ hỗ trợ tệp bài giảng định dạng Word (.doc/.docx) hoặc PDF (.pdf).' });
+      }
+      if (attBase64.length > 900000) {
+        return res.status(400).json({ error: 'Tệp đính kèm vượt quá 650KB. Với tệp lớn hơn, vui lòng dán link Google Drive.' });
+      }
     }
 
     const clsTarget = await resolveTargetClass(req.body?.classId, req);
@@ -822,19 +852,66 @@ app.post('/api/teacher/lesson-plans', verifyBearerToken, requireTeacherOrAdmin, 
       className: clsTarget.className,
       lessonDate: lessonDate.slice(0, 40) || getTodayDateKey(),
       objectives: objectives.slice(0, 1000),
-      content: content.slice(0, 8000),
+      content,
       homeworkNote: homeworkNote.slice(0, 1000),
+      ...(driveLink ? { driveLink } : {}),
+      ...(attBase64
+        ? {
+            attachmentName: attName || 'bai-giang.pdf',
+            attachmentMime: attMime,
+            attachmentSize: Math.floor((attBase64.length * 3) / 4),
+          }
+        : {}),
       teacherId: req.user.uid,
       teacherName: req.requester.displayName,
       createdAt: now,
       updatedAt: now,
     };
 
-    const ref = await db.collection('lessonPlans').add(docData);
+    const ref = db.collection('lessonPlans').doc();
+    if (attBase64) {
+      const batch = db.batch();
+      batch.set(ref, docData);
+      batch.set(db.collection('lessonFiles').doc(ref.id), {
+        teacherId: req.user.uid,
+        fileName: attName || 'bai-giang.pdf',
+        mime: attMime,
+        data: attBase64,
+        createdAt: now,
+      });
+      await batch.commit();
+    } else {
+      await ref.set(docData);
+    }
+
     return res.status(201).json({ id: ref.id, ...docData });
   } catch (err) {
     console.error('POST /api/teacher/lesson-plans error:', err?.message || err);
     return res.status(500).json({ error: 'Không thể lưu giáo án.' });
+  }
+});
+
+app.get('/api/teacher/lesson-plans/:id/file', verifyBearerToken, requireTeacherOrAdmin, async (req, res) => {
+  try {
+    const planId = req.params.id;
+    const [planSnap, fileSnap] = await Promise.all([
+      db.collection('lessonPlans').doc(planId).get(),
+      db.collection('lessonFiles').doc(planId).get(),
+    ]);
+    if (!planSnap.exists || !fileSnap.exists) {
+      return res.status(404).json({ error: 'Không tìm thấy tệp bài giảng đính kèm.' });
+    }
+    if (req.requester.role !== 'ADMIN' && planSnap.data()?.teacherId !== req.user.uid) {
+      return res.status(403).json({ error: 'Bạn không có quyền tải tệp của giáo án này.' });
+    }
+    const f = fileSnap.data();
+    const buf = Buffer.from(f.data, 'base64');
+    res.setHeader('Content-Type', f.mime || 'application/octet-stream');
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(f.fileName || 'bai-giang')}`);
+    return res.send(buf);
+  } catch (err) {
+    console.error('GET /api/teacher/lesson-plans/:id/file error:', err?.message || err);
+    return res.status(500).json({ error: 'Không thể tải tệp bài giảng.' });
   }
 });
 
@@ -853,12 +930,28 @@ app.patch('/api/teacher/lesson-plans/:id', verifyBearerToken, requireTeacherOrAd
     const title = typeof req.body?.title === 'string' ? req.body.title.trim() : existing.title;
     const lessonDate = typeof req.body?.lessonDate === 'string' ? req.body.lessonDate.trim() : existing.lessonDate;
     const objectives = typeof req.body?.objectives === 'string' ? req.body.objectives.trim() : existing.objectives;
-    const content = typeof req.body?.content === 'string' ? req.body.content.trim() : existing.content;
+    const content =
+      typeof req.body?.content === 'string' ? sanitizeLessonHtml(req.body.content.trim()) : existing.content;
     const homeworkNote =
       typeof req.body?.homeworkNote === 'string' ? req.body.homeworkNote.trim() : existing.homeworkNote || '';
+    const driveLink =
+      typeof req.body?.driveLink === 'string' ? req.body.driveLink.trim().slice(0, 500) : existing.driveLink || '';
+
+    const attBase64 = typeof req.body?.attachmentBase64 === 'string' ? req.body.attachmentBase64.trim() : '';
+    const attName = typeof req.body?.attachmentName === 'string' ? req.body.attachmentName.trim().slice(0, 180) : '';
+    const attMime = typeof req.body?.attachmentMime === 'string' ? req.body.attachmentMime.trim() : '';
 
     if (!title || !content) {
       return res.status(400).json({ error: 'Tiêu đề và nội dung giáo án không được để trống.' });
+    }
+
+    if (attBase64) {
+      if (!ALLOWED_LESSON_MIMES.has(attMime)) {
+        return res.status(400).json({ error: 'Chỉ hỗ trợ tệp Word (.doc/.docx) hoặc PDF (.pdf).' });
+      }
+      if (attBase64.length > 900000) {
+        return res.status(400).json({ error: 'Tệp đính kèm vượt quá 650KB.' });
+      }
     }
 
     let classId = existing.classId;
@@ -879,11 +972,28 @@ app.patch('/api/teacher/lesson-plans/:id', verifyBearerToken, requireTeacherOrAd
       className,
       lessonDate: lessonDate.slice(0, 40),
       objectives: objectives.slice(0, 1000),
-      content: content.slice(0, 8000),
+      content,
       homeworkNote: homeworkNote.slice(0, 1000),
+      driveLink,
+      ...(attBase64
+        ? {
+            attachmentName: attName || 'bai-giang.pdf',
+            attachmentMime: attMime,
+            attachmentSize: Math.floor((attBase64.length * 3) / 4),
+          }
+        : {}),
       updatedAt,
     };
     await ref.update(updateData);
+    if (attBase64) {
+      await db.collection('lessonFiles').doc(ref.id).set({
+        teacherId: existing.teacherId,
+        fileName: attName || 'bai-giang.pdf',
+        mime: attMime,
+        data: attBase64,
+        createdAt: updatedAt,
+      });
+    }
     return res.json({ id: ref.id, ...existing, ...updateData });
   } catch (err) {
     console.error('PATCH /api/teacher/lesson-plans/:id error:', err?.message || err);
@@ -901,7 +1011,7 @@ app.delete('/api/teacher/lesson-plans/:id', verifyBearerToken, requireTeacherOrA
     if (req.requester.role !== 'ADMIN' && snap.data()?.teacherId !== req.user.uid) {
       return res.status(403).json({ error: 'Bạn chỉ được xóa giáo án của mình.' });
     }
-    await ref.delete();
+    await Promise.all([ref.delete(), db.collection('lessonFiles').doc(req.params.id).delete().catch(() => {})]);
     return res.json({ ok: true, id: req.params.id });
   } catch (err) {
     console.error('DELETE /api/teacher/lesson-plans/:id error:', err?.message || err);
@@ -1185,7 +1295,7 @@ app.patch('/api/admin/orders/:id', verifyBearerToken, requireAdmin, async (req, 
 app.get('/api/admin/overview', verifyBearerToken, requireAdmin, async (_req, res) => {
   try {
     await ensureSeeded();
-    const [usersSnap, coursesSnap, consultationsSnap, submissionsSnap, assignmentsSnap, attemptsSnap, ordersSnap, classesSnap] =
+    const [usersSnap, coursesSnap, consultationsSnap, submissionsSnap, assignmentsSnap, attemptsSnap, ordersSnap, classesSnap, honorsSnap, articlesSnap] =
       await Promise.all([
         db.collection('users').get(),
         db.collection('courses').get(),
@@ -1195,6 +1305,8 @@ app.get('/api/admin/overview', verifyBearerToken, requireAdmin, async (_req, res
         db.collection('examAttempts').get(),
         db.collection('orders').get(),
         db.collection('classes').get(),
+        db.collection('honorStudents').orderBy('rank', 'asc').get(),
+        db.collection('articles').orderBy('order', 'asc').get(),
       ]);
 
     const users = usersSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
@@ -1206,6 +1318,8 @@ app.get('/api/admin/overview', verifyBearerToken, requireAdmin, async (_req, res
       .map((d) => ({ id: d.id, ...d.data() }))
       .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
     const classes = classesSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    const honors = honorsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    const articles = articlesSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
 
     const pendingSubmissions = submissionsSnap.docs.filter((d) => d.data()?.status === 'pending').length;
     const newConsultations = consultations.filter((c) => c.status === 'Mới').length;
@@ -1229,6 +1343,8 @@ app.get('/api/admin/overview', verifyBearerToken, requireAdmin, async (_req, res
       courses,
       orders,
       classes,
+      honors,
+      articles,
     });
   } catch (err) {
     console.error('GET /api/admin/overview error:', err?.message || err);
@@ -1359,6 +1475,152 @@ app.delete('/api/admin/courses/:id', verifyBearerToken, requireAdmin, async (req
   } catch (err) {
     console.error('DELETE /api/admin/courses/:id error:', err?.message || err);
     return res.status(500).json({ error: 'Không thể xóa khóa học.' });
+  }
+});
+
+// ==========================================
+// ADMIN HONORS (VINH DANH) & ARTICLES (GÓC HỌC TẬP)
+// ==========================================
+app.post('/api/admin/honors', verifyBearerToken, requireAdmin, async (req, res) => {
+  try {
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    const avatarUrl = typeof req.body?.avatarUrl === 'string' ? req.body.avatarUrl.trim() : '/avatars/avatar-1.svg';
+    const className = typeof req.body?.className === 'string' ? req.body.className.trim() : '';
+    const courseTitle = typeof req.body?.courseTitle === 'string' ? req.body.courseTitle.trim() : '';
+    const score = typeof req.body?.score === 'string' ? req.body.score.trim() : '';
+    const rank = Math.max(1, Math.min(100, Math.floor(Number(req.body?.rank) || 1)));
+    const achievement = typeof req.body?.achievement === 'string' ? req.body.achievement.trim() : '';
+
+    if (!name || !className || !score) {
+      return res.status(400).json({ error: 'Vui lòng nhập đầy đủ tên học viên, lớp và điểm số.' });
+    }
+
+    const docData = {
+      name: name.slice(0, 120),
+      avatarUrl: avatarUrl.slice(0, 500) || '/avatars/avatar-1.svg',
+      className: className.slice(0, 140),
+      courseTitle: courseTitle.slice(0, 160),
+      score: score.slice(0, 30),
+      rank,
+      achievement: achievement.slice(0, 300),
+      order: rank,
+      updatedAt: new Date().toISOString(),
+    };
+    const ref = await db.collection('honorStudents').add(docData);
+    return res.status(201).json({ id: ref.id, ...docData });
+  } catch (err) {
+    console.error('POST /api/admin/honors error:', err?.message || err);
+    return res.status(500).json({ error: 'Không thể thêm học viên vinh danh.' });
+  }
+});
+
+app.patch('/api/admin/honors/:id', verifyBearerToken, requireAdmin, async (req, res) => {
+  try {
+    const ref = db.collection('honorStudents').doc(req.params.id);
+    const snap = await ref.get();
+    if (!snap.exists) {
+      return res.status(404).json({ error: 'Không tìm thấy mục vinh danh.' });
+    }
+    const ex = snap.data();
+    const rank = Math.max(1, Math.min(100, Math.floor(Number(req.body?.rank ?? ex.rank) || 1)));
+    const updateData = {
+      name: typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 120) : ex.name,
+      avatarUrl: typeof req.body?.avatarUrl === 'string' ? req.body.avatarUrl.trim().slice(0, 500) : ex.avatarUrl,
+      className: typeof req.body?.className === 'string' ? req.body.className.trim().slice(0, 140) : ex.className,
+      courseTitle: typeof req.body?.courseTitle === 'string' ? req.body.courseTitle.trim().slice(0, 160) : ex.courseTitle,
+      score: typeof req.body?.score === 'string' ? req.body.score.trim().slice(0, 30) : ex.score,
+      rank,
+      order: rank,
+      achievement: typeof req.body?.achievement === 'string' ? req.body.achievement.trim().slice(0, 300) : ex.achievement,
+      updatedAt: new Date().toISOString(),
+    };
+    await ref.update(updateData);
+    return res.json({ id: ref.id, ...ex, ...updateData });
+  } catch (err) {
+    console.error('PATCH /api/admin/honors/:id error:', err?.message || err);
+    return res.status(500).json({ error: 'Không thể cập nhật học viên vinh danh.' });
+  }
+});
+
+app.delete('/api/admin/honors/:id', verifyBearerToken, requireAdmin, async (req, res) => {
+  try {
+    await db.collection('honorStudents').doc(req.params.id).delete();
+    return res.json({ ok: true, id: req.params.id });
+  } catch (err) {
+    console.error('DELETE /api/admin/honors/:id error:', err?.message || err);
+    return res.status(500).json({ error: 'Không thể xóa học viên vinh danh.' });
+  }
+});
+
+app.post('/api/admin/articles', verifyBearerToken, requireAdmin, async (req, res) => {
+  try {
+    const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+    const category = typeof req.body?.category === 'string' ? req.body.category.trim() : 'Góc học tập';
+    const readTime = typeof req.body?.readTime === 'string' ? req.body.readTime.trim() : '4 phút đọc';
+    const date = typeof req.body?.date === 'string' ? req.body.date.trim() : getTodayDateKey();
+    const summary = typeof req.body?.summary === 'string' ? req.body.summary.trim() : '';
+    const content = typeof req.body?.content === 'string' ? req.body.content.trim() : '';
+    const tagColor =
+      typeof req.body?.tagColor === 'string' && req.body.tagColor.trim()
+        ? req.body.tagColor.trim()
+        : 'bg-teal-100 text-teal-800';
+
+    if (title.length < 3 || !summary || !content) {
+      return res.status(400).json({ error: 'Vui lòng nhập đầy đủ tiêu đề, tóm tắt và nội dung bài viết.' });
+    }
+
+    const snap = await db.collection('articles').get();
+    const docData = {
+      title: title.slice(0, 220),
+      category: category.slice(0, 60),
+      readTime: readTime.slice(0, 40),
+      date: date.slice(0, 40),
+      summary: summary.slice(0, 600),
+      content: content.slice(0, 8000),
+      tagColor: tagColor.slice(0, 80),
+      order: snap.size + 1,
+      updatedAt: new Date().toISOString(),
+    };
+    const ref = await db.collection('articles').add(docData);
+    return res.status(201).json({ id: ref.id, ...docData });
+  } catch (err) {
+    console.error('POST /api/admin/articles error:', err?.message || err);
+    return res.status(500).json({ error: 'Không thể đăng bài viết mới.' });
+  }
+});
+
+app.patch('/api/admin/articles/:id', verifyBearerToken, requireAdmin, async (req, res) => {
+  try {
+    const ref = db.collection('articles').doc(req.params.id);
+    const snap = await ref.get();
+    if (!snap.exists) {
+      return res.status(404).json({ error: 'Không tìm thấy bài viết.' });
+    }
+    const ex = snap.data();
+    const updateData = {
+      title: typeof req.body?.title === 'string' ? req.body.title.trim().slice(0, 220) : ex.title,
+      category: typeof req.body?.category === 'string' ? req.body.category.trim().slice(0, 60) : ex.category,
+      readTime: typeof req.body?.readTime === 'string' ? req.body.readTime.trim().slice(0, 40) : ex.readTime,
+      date: typeof req.body?.date === 'string' ? req.body.date.trim().slice(0, 40) : ex.date,
+      summary: typeof req.body?.summary === 'string' ? req.body.summary.trim().slice(0, 600) : ex.summary,
+      content: typeof req.body?.content === 'string' ? req.body.content.trim().slice(0, 8000) : ex.content,
+      updatedAt: new Date().toISOString(),
+    };
+    await ref.update(updateData);
+    return res.json({ id: ref.id, ...ex, ...updateData });
+  } catch (err) {
+    console.error('PATCH /api/admin/articles/:id error:', err?.message || err);
+    return res.status(500).json({ error: 'Không thể cập nhật bài viết.' });
+  }
+});
+
+app.delete('/api/admin/articles/:id', verifyBearerToken, requireAdmin, async (req, res) => {
+  try {
+    await db.collection('articles').doc(req.params.id).delete();
+    return res.json({ ok: true, id: req.params.id });
+  } catch (err) {
+    console.error('DELETE /api/admin/articles/:id error:', err?.message || err);
+    return res.status(500).json({ error: 'Không thể xóa bài viết.' });
   }
 });
 

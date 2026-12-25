@@ -116,6 +116,10 @@ export interface LessonPlan {
   objectives: string;
   content: string;
   homeworkNote?: string;
+  attachmentName?: string;
+  attachmentMime?: string;
+  attachmentSize?: number;
+  driveLink?: string;
   teacherId: string;
   teacherName: string;
   createdAt: string;

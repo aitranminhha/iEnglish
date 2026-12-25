@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   BookOpen,
+  Download,
   Edit3,
   FileText,
   GraduationCap,
@@ -9,10 +10,12 @@ import {
   Plus,
   ShieldCheck,
   Trash2,
+  Upload,
   Users,
   Volume2,
 } from 'lucide-react';
 import { IELogo } from './IELogo';
+import { RichTextEditor } from './RichTextEditor';
 import { auth } from '../lib/firebase';
 import type { AppView, Assignment, ClassRoom, LessonPlan, Submission, UserProfile } from '../types';
 
@@ -94,7 +97,13 @@ export function TeacherDashboard({
     objectives: '',
     content: '',
     homeworkNote: '',
+    driveLink: '',
   });
+  const [lessonAttachment, setLessonAttachment] = useState<{
+    base64: string;
+    name: string;
+    mime: string;
+  } | null>(null);
   const [savingLesson, setSavingLesson] = useState(false);
 
   const manageableClasses =
@@ -371,9 +380,70 @@ export function TeacherDashboard({
     }
   };
 
+  const handlePickLessonFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const allowed = [
+      'application/pdf',
+      'application/msword',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    ];
+    if (!allowed.includes(file.type) && !/\.(pdf|doc|docx)$/i.test(file.name)) {
+      showToast('Chỉ hỗ trợ tệp Word (.doc, .docx) hoặc PDF (.pdf).', 'warning');
+      return;
+    }
+    if (file.size > 650 * 1024) {
+      showToast('Tệp vượt quá 650KB. Với giáo án nặng hơn, thầy/cô tải lên Google Drive rồi dán link nhé.', 'warning');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = String(reader.result || '');
+      const base64 = result.includes(',') ? result.split(',')[1] : '';
+      if (base64) {
+        setLessonAttachment({
+          base64,
+          name: file.name,
+          mime: file.type || (file.name.endsWith('.pdf') ? 'application/pdf' : 'application/msword'),
+        });
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleDownloadLessonFile = async (lp: LessonPlan) => {
+    const user = auth.currentUser;
+    if (!user) return;
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch(`/api/teacher/lesson-plans/${encodeURIComponent(lp.id)}/file`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) {
+        showToast('Không thể tải tệp bài giảng.', 'warning');
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = lp.attachmentName || 'bai-giang.pdf';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch {
+      showToast('Lỗi kết nối khi tải tệp bài giảng.', 'warning');
+    }
+  };
+
   const handleSaveLesson = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!lessonForm.title.trim() || !lessonForm.content.trim() || savingLesson) return;
+    const plainText = lessonForm.content.replace(/<[^>]+>/g, '').trim();
+    if (!lessonForm.title.trim() || !plainText || savingLesson) {
+      if (!plainText) showToast('Vui lòng nhập nội dung chi tiết giáo án.', 'warning');
+      return;
+    }
     const user = auth.currentUser;
     if (!user) return;
 
@@ -390,7 +460,16 @@ export function TeacherDashboard({
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify(lessonForm),
+        body: JSON.stringify({
+          ...lessonForm,
+          ...(lessonAttachment
+            ? {
+                attachmentBase64: lessonAttachment.base64,
+                attachmentName: lessonAttachment.name,
+                attachmentMime: lessonAttachment.mime,
+              }
+            : {}),
+        }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -405,6 +484,7 @@ export function TeacherDashboard({
         showToast('Đã lưu giáo án mới!');
       }
       setEditingLessonId(null);
+      setLessonAttachment(null);
       setLessonForm({
         title: '',
         classId: 'ALL',
@@ -412,6 +492,7 @@ export function TeacherDashboard({
         objectives: '',
         content: '',
         homeworkNote: '',
+        driveLink: '',
       });
     } catch {
       showToast('Lỗi kết nối khi lưu giáo án.', 'warning');
@@ -1012,14 +1093,10 @@ export function TeacherDashboard({
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">Nội dung chi tiết giáo án *</label>
-                  <textarea
-                    rows={6}
-                    required
-                    maxLength={8000}
-                    placeholder="1. Warm-up (10p)...&#10;2. Trọng tâm kiến thức (30p)...&#10;3. Luyện tập & sửa lỗi (40p)..."
+                  <RichTextEditor
                     value={lessonForm.content}
-                    onChange={(e) => setLessonForm({ ...lessonForm, content: e.target.value })}
-                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm outline-none focus:border-[#1E3A8A]"
+                    onChange={(html) => setLessonForm((prev) => ({ ...prev, content: html }))}
+                    placeholder="1. Warm-up (10p)... 2. Trọng tâm kiến thức (30p)... 3. Luyện tập (40p)..."
                   />
                 </div>
                 <div>
@@ -1032,6 +1109,44 @@ export function TeacherDashboard({
                     onChange={(e) => setLessonForm({ ...lessonForm, homeworkNote: e.target.value })}
                     className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm outline-none"
                   />
+                </div>
+                <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-slate-700">
+                      Đính kèm bài giảng (Word / PDF ≤ 650KB)
+                    </span>
+                    <label className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E3A8A] hover:bg-blue-800 text-white font-bold px-3 py-1.5 text-xs cursor-pointer">
+                      <Upload className="h-3.5 w-3.5" /> Chọn tệp Word / PDF
+                      <input
+                        type="file"
+                        accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                        onChange={handlePickLessonFile}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                  {lessonAttachment && (
+                    <div className="flex items-center justify-between text-xs bg-teal-50 border border-teal-200 text-teal-800 px-3 py-1.5 rounded-lg">
+                      <span className="truncate font-semibold">Đã chọn: {lessonAttachment.name}</span>
+                      <button
+                        type="button"
+                        onClick={() => setLessonAttachment(null)}
+                        className="text-red-600 font-bold ml-2 cursor-pointer"
+                      >
+                        Bỏ
+                      </button>
+                    </div>
+                  )}
+                  <div>
+                    <input
+                      type="url"
+                      maxLength={500}
+                      placeholder="Hoặc dán link Google Drive (nếu tệp slide/PDF nặng hơn 650KB)..."
+                      value={lessonForm.driveLink}
+                      onChange={(e) => setLessonForm({ ...lessonForm, driveLink: e.target.value })}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs outline-none"
+                    />
+                  </div>
                 </div>
                 <div className="flex gap-2">
                   <button
@@ -1046,6 +1161,7 @@ export function TeacherDashboard({
                       type="button"
                       onClick={() => {
                         setEditingLessonId(null);
+                        setLessonAttachment(null);
                         setLessonForm({
                           title: '',
                           classId: 'ALL',
@@ -1053,6 +1169,7 @@ export function TeacherDashboard({
                           objectives: '',
                           content: '',
                           homeworkNote: '',
+                          driveLink: '',
                         });
                       }}
                       className="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-600 cursor-pointer"
@@ -1071,7 +1188,7 @@ export function TeacherDashboard({
               {loadingLessons ? (
                 <p className="text-sm text-slate-500">Đang tải giáo án...</p>
               ) : (
-                <div className="space-y-3 max-h-[640px] overflow-y-auto pr-1">
+                <div className="space-y-3 max-h-[680px] overflow-y-auto pr-1">
                   {lessonPlans.map((lp) => (
                     <div key={lp.id} className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
                       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -1089,6 +1206,7 @@ export function TeacherDashboard({
                             type="button"
                             onClick={() => {
                               setEditingLessonId(lp.id);
+                              setLessonAttachment(null);
                               setLessonForm({
                                 title: lp.title,
                                 classId: lp.classId || 'ALL',
@@ -1096,6 +1214,7 @@ export function TeacherDashboard({
                                 objectives: lp.objectives || '',
                                 content: lp.content || '',
                                 homeworkNote: lp.homeworkNote || '',
+                                driveLink: lp.driveLink || '',
                               });
                             }}
                             className="text-xs font-bold text-[#1E3A8A] hover:underline inline-flex items-center gap-1 cursor-pointer"
@@ -1114,9 +1233,33 @@ export function TeacherDashboard({
                       {lp.objectives && (
                         <p className="text-xs text-[#0D9488] font-medium">Mục tiêu: {lp.objectives}</p>
                       )}
-                      <p className="text-xs text-slate-600 whitespace-pre-line bg-white p-3 rounded-lg border border-slate-200">
-                        {lp.content}
-                      </p>
+                      <div
+                        className="text-xs text-slate-700 bg-white p-3 rounded-lg border border-slate-200 prose prose-sm max-w-none"
+                        dangerouslySetInnerHTML={{ __html: lp.content }}
+                      />
+                      {(lp.attachmentName || lp.driveLink) && (
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          {lp.attachmentName && (
+                            <button
+                              type="button"
+                              onClick={() => void handleDownloadLessonFile(lp)}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-[#1E3A8A] font-bold px-3 py-1.5 text-xs border border-blue-200 cursor-pointer"
+                            >
+                              <Download className="h-3.5 w-3.5" /> Tải tệp: {lp.attachmentName}
+                            </button>
+                          )}
+                          {lp.driveLink && (
+                            <a
+                              href={lp.driveLink}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 rounded-lg bg-teal-50 hover:bg-teal-100 text-[#0D9488] font-bold px-3 py-1.5 text-xs border border-teal-200"
+                            >
+                              Mở file Drive
+                            </a>
+                          )}
+                        </div>
+                      )}
                       {lp.homeworkNote && (
                         <p className="text-xs text-slate-500">Dặn dò: {lp.homeworkNote}</p>
                       )}

@@ -5,6 +5,7 @@ import {
   GraduationCap,
   LogOut,
   MessageSquare,
+  Pencil,
   PenTool,
   Plus,
   RefreshCw,
@@ -17,9 +18,11 @@ import { auth } from '../lib/firebase';
 import type {
   AdminStats,
   AppView,
+  Article,
   ClassRoom,
   Consultation,
   Course,
+  HonorStudent,
   TuitionOrder,
   UserProfile,
   UserRole,
@@ -40,7 +43,9 @@ export function AdminDashboard({
   onCatalogMutated,
   showToast,
 }: AdminDashboardProps) {
-  const [tab, setTab] = useState<'consultations' | 'users' | 'courses' | 'payment'>('consultations');
+  const [tab, setTab] = useState<'consultations' | 'users' | 'courses' | 'honors' | 'articles' | 'payment'>(
+    'consultations'
+  );
   const [loading, setLoading] = useState(true);
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [consultations, setConsultations] = useState<Consultation[]>([]);
@@ -48,7 +53,32 @@ export function AdminDashboard({
   const [courses, setCourses] = useState<Course[]>([]);
   const [orders, setOrders] = useState<TuitionOrder[]>([]);
   const [classes, setClasses] = useState<ClassRoom[]>([]);
+  const [honors, setHonors] = useState<HonorStudent[]>([]);
+  const [articles, setArticles] = useState<Article[]>([]);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+
+  const [editingHonorId, setEditingHonorId] = useState<string | null>(null);
+  const [honorForm, setHonorForm] = useState({
+    name: '',
+    avatarUrl: '/avatars/avatar-1.svg',
+    className: '',
+    courseTitle: 'Luyện Thi IELTS 6.5+',
+    score: '',
+    rank: 1,
+    achievement: '',
+  });
+  const [savingHonor, setSavingHonor] = useState(false);
+
+  const [editingArticleId, setEditingArticleId] = useState<string | null>(null);
+  const [articleForm, setArticleForm] = useState({
+    title: '',
+    category: 'Góc học tập',
+    readTime: '4 phút đọc',
+    date: new Date().toISOString().slice(0, 10),
+    summary: '',
+    content: '',
+  });
+  const [savingArticle, setSavingArticle] = useState(false);
 
   const [paymentForm, setPaymentForm] = useState({
     bankBin: '970436',
@@ -95,6 +125,8 @@ export function AdminDashboard({
       setCourses(data.courses || []);
       setOrders(data.orders || []);
       setClasses(data.classes || []);
+      setHonors(data.honors || []);
+      setArticles(data.articles || []);
 
       if (payRes.ok) {
         const payData = await payRes.json();
@@ -298,6 +330,133 @@ export function AdminDashboard({
     }
   };
 
+  const handleSaveHonor = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const user = auth.currentUser;
+    if (!user || savingHonor) return;
+    setSavingHonor(true);
+    try {
+      const token = await user.getIdToken();
+      const url = editingHonorId ? `/api/admin/honors/${encodeURIComponent(editingHonorId)}` : '/api/admin/honors';
+      const method = editingHonorId ? 'PATCH' : 'POST';
+      const res = await fetch(url, {
+        method,
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify(honorForm),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data.error || 'Không thể lưu học viên vinh danh.', 'warning');
+        return;
+      }
+      if (editingHonorId) {
+        setHonors((prev) => prev.map((h) => (h.id === editingHonorId ? data : h)).sort((a, b) => a.rank - b.rank));
+        showToast('Đã cập nhật học viên vinh danh!');
+      } else {
+        setHonors((prev) => [...prev, data].sort((a, b) => a.rank - b.rank));
+        showToast('Đã thêm học viên vinh danh mới!');
+      }
+      setEditingHonorId(null);
+      setHonorForm({
+        name: '',
+        avatarUrl: '/avatars/avatar-1.svg',
+        className: '',
+        courseTitle: 'Luyện Thi IELTS 6.5+',
+        score: '',
+        rank: 1,
+        achievement: '',
+      });
+      onCatalogMutated();
+    } catch {
+      showToast('Lỗi kết nối khi lưu học viên vinh danh.', 'warning');
+    } finally {
+      setSavingHonor(false);
+    }
+  };
+
+  const handleDeleteHonor = async (id: string) => {
+    const user = auth.currentUser;
+    if (!user) return;
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch(`/api/admin/honors/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        setHonors((prev) => prev.filter((h) => h.id !== id));
+        onCatalogMutated();
+        showToast('Đã xóa khỏi bảng vinh danh.');
+      }
+    } catch {
+      showToast('Không thể xóa mục vinh danh.', 'warning');
+    }
+  };
+
+  const handleSaveArticle = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const user = auth.currentUser;
+    if (!user || savingArticle) return;
+    setSavingArticle(true);
+    try {
+      const token = await user.getIdToken();
+      const url = editingArticleId
+        ? `/api/admin/articles/${encodeURIComponent(editingArticleId)}`
+        : '/api/admin/articles';
+      const method = editingArticleId ? 'PATCH' : 'POST';
+      const res = await fetch(url, {
+        method,
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify(articleForm),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data.error || 'Không thể lưu bài viết.', 'warning');
+        return;
+      }
+      if (editingArticleId) {
+        setArticles((prev) => prev.map((a) => (a.id === editingArticleId ? data : a)));
+        showToast('Đã cập nhật bài viết!');
+      } else {
+        setArticles((prev) => [...prev, data]);
+        showToast('Đã đăng bài viết mới ra Trang chủ!');
+      }
+      setEditingArticleId(null);
+      setArticleForm({
+        title: '',
+        category: 'Góc học tập',
+        readTime: '4 phút đọc',
+        date: new Date().toISOString().slice(0, 10),
+        summary: '',
+        content: '',
+      });
+      onCatalogMutated();
+    } catch {
+      showToast('Lỗi kết nối khi lưu bài viết.', 'warning');
+    } finally {
+      setSavingArticle(false);
+    }
+  };
+
+  const handleDeleteArticle = async (id: string) => {
+    const user = auth.currentUser;
+    if (!user) return;
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch(`/api/admin/articles/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        setArticles((prev) => prev.filter((a) => a.id !== id));
+        onCatalogMutated();
+        showToast('Đã xóa bài viết.');
+      }
+    } catch {
+      showToast('Không thể xóa bài viết.', 'warning');
+    }
+  };
+
   const kpis = [
     {
       label: 'Tài khoản LMS',
@@ -401,9 +560,11 @@ export function AdminDashboard({
           <div className="flex flex-wrap gap-2">
             {[
               { id: 'consultations', label: `Đăng ký tư vấn (${consultations.length})` },
-              { id: 'users', label: `Người dùng & Phân quyền (${users.length})` },
-              { id: 'courses', label: `Quản lý Khóa học (${courses.length})` },
-              { id: 'payment', label: `Thanh toán & Đơn hàng (${orders.length})` },
+              { id: 'users', label: `Người dùng & Lớp (${users.length})` },
+              { id: 'courses', label: `Khóa học (${courses.length})` },
+              { id: 'honors', label: `Vinh danh (${honors.length})` },
+              { id: 'articles', label: `Tin tức & Góc học tập (${articles.length})` },
+              { id: 'payment', label: `Thanh toán & Đơn (${orders.length})` },
             ].map((item) => (
               <button
                 key={item.id}
@@ -971,6 +1132,327 @@ export function AdminDashboard({
                     )}
                   </tbody>
                 </table>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Tab 5: Honor Roll CMS */}
+        {tab === 'honors' && (
+          <div className="grid lg:grid-cols-3 gap-6 animate-ie-fade">
+            <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+              <h2 className="text-lg font-extrabold text-[#1E3A8A] mb-3">
+                {editingHonorId ? 'Chỉnh sửa Học viên Vinh danh' : 'Thêm Học viên Vinh danh'}
+              </h2>
+              <form onSubmit={handleSaveHonor} className="space-y-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Họ và tên học viên *</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="VD: Nguyễn Minh Anh"
+                    value={honorForm.name}
+                    onChange={(e) => setHonorForm({ ...honorForm, name: e.target.value })}
+                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm outline-none"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Thứ hạng (#)</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={100}
+                      required
+                      value={honorForm.rank}
+                      onChange={(e) => setHonorForm({ ...honorForm, rank: Number(e.target.value) })}
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Điểm số *</label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="VD: 9.6 / 10"
+                      value={honorForm.score}
+                      onChange={(e) => setHonorForm({ ...honorForm, score: e.target.value })}
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Lớp học *</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="VD: IELTS Intensive K42"
+                    value={honorForm.className}
+                    onChange={(e) => setHonorForm({ ...honorForm, className: e.target.value })}
+                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Chọn nhanh ảnh đại diện</label>
+                  <div className="flex flex-wrap gap-2 mb-2">
+                    {[1, 2, 3, 4, 5, 6].map((n) => {
+                      const url = `/avatars/avatar-${n}.svg`;
+                      return (
+                        <button
+                          key={n}
+                          type="button"
+                          onClick={() => setHonorForm({ ...honorForm, avatarUrl: url })}
+                          className={`rounded-full p-0.5 border-2 cursor-pointer ${
+                            honorForm.avatarUrl === url ? 'border-[#0D9488]' : 'border-transparent'
+                          }`}
+                        >
+                          <img src={url} alt={`Avatar ${n}`} className="h-8 w-8 rounded-full" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <input
+                    type="text"
+                    placeholder="Hoặc dán link ảnh đại diện..."
+                    value={honorForm.avatarUrl}
+                    onChange={(e) => setHonorForm({ ...honorForm, avatarUrl: e.target.value })}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-1.5 text-xs outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Thành tích nổi bật</label>
+                  <input
+                    type="text"
+                    placeholder="VD: Top 1 thi thử & Streak 45 ngày"
+                    value={honorForm.achievement}
+                    onChange={(e) => setHonorForm({ ...honorForm, achievement: e.target.value })}
+                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm outline-none"
+                  />
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="submit"
+                    disabled={savingHonor}
+                    className="flex-1 rounded-xl bg-[#0D9488] hover:bg-teal-600 text-white font-bold py-2.5 text-sm cursor-pointer"
+                  >
+                    {savingHonor ? 'Đang lưu...' : editingHonorId ? 'Cập nhật' : 'Thêm vào Bảng vàng'}
+                  </button>
+                  {editingHonorId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingHonorId(null);
+                        setHonorForm({
+                          name: '',
+                          avatarUrl: '/avatars/avatar-1.svg',
+                          className: '',
+                          courseTitle: 'Luyện Thi IELTS 6.5+',
+                          score: '',
+                          rank: 1,
+                          achievement: '',
+                        });
+                      }}
+                      className="rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold cursor-pointer"
+                    >
+                      Hủy
+                    </button>
+                  )}
+                </div>
+              </form>
+            </div>
+
+            <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+              <h2 className="text-lg font-extrabold text-slate-900 mb-4">
+                Danh sách Vinh danh trên Trang chủ ({honors.length})
+              </h2>
+              <div className="space-y-3">
+                {honors.map((h) => (
+                  <div
+                    key={h.id}
+                    className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-3"
+                  >
+                    <div className="flex items-center gap-3">
+                      <img src={h.avatarUrl} alt={h.name} className="h-11 w-11 rounded-full border border-white shadow-sm" />
+                      <div>
+                        <p className="font-bold text-slate-900">
+                          #{h.rank} {h.name} <span className="text-[#0D9488]">({h.score})</span>
+                        </p>
+                        <p className="text-xs text-slate-500">
+                          {h.className} • {h.achievement}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingHonorId(h.id);
+                          setHonorForm({
+                            name: h.name,
+                            avatarUrl: h.avatarUrl,
+                            className: h.className,
+                            courseTitle: h.courseTitle || '',
+                            score: h.score,
+                            rank: h.rank,
+                            achievement: h.achievement || '',
+                          });
+                        }}
+                        className="text-xs font-bold text-[#1E3A8A] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Pencil className="h-3.5 w-3.5" /> Sửa
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteHonor(h.id)}
+                        className="text-xs font-bold text-red-600 hover:underline inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" /> Xóa
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Tab 6: Articles / Tin tức & Góc học tập CMS */}
+        {tab === 'articles' && (
+          <div className="grid lg:grid-cols-3 gap-6 animate-ie-fade">
+            <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+              <h2 className="text-lg font-extrabold text-[#1E3A8A] mb-3">
+                {editingArticleId ? 'Chỉnh sửa Bài viết' : 'Đăng Bài viết Góc học tập mới'}
+              </h2>
+              <form onSubmit={handleSaveArticle} className="space-y-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Tiêu đề bài viết *</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="VD: 5 cấu trúc Speaking ghi điểm Band 7.5+"
+                    value={articleForm.title}
+                    onChange={(e) => setArticleForm({ ...articleForm, title: e.target.value })}
+                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm outline-none"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Danh mục</label>
+                    <input
+                      type="text"
+                      value={articleForm.category}
+                      onChange={(e) => setArticleForm({ ...articleForm, category: e.target.value })}
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Thời gian đọc</label>
+                    <input
+                      type="text"
+                      value={articleForm.readTime}
+                      onChange={(e) => setArticleForm({ ...articleForm, readTime: e.target.value })}
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Tóm tắt ngắn *</label>
+                  <textarea
+                    rows={2}
+                    required
+                    placeholder="Mô tả ngắn hiển thị ngoài thẻ bài viết..."
+                    value={articleForm.summary}
+                    onChange={(e) => setArticleForm({ ...articleForm, summary: e.target.value })}
+                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Nội dung đầy đủ *</label>
+                  <textarea
+                    rows={5}
+                    required
+                    placeholder="Nhập nội dung chi tiết bài viết..."
+                    value={articleForm.content}
+                    onChange={(e) => setArticleForm({ ...articleForm, content: e.target.value })}
+                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm outline-none"
+                  />
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="submit"
+                    disabled={savingArticle}
+                    className="flex-1 rounded-xl bg-[#1E3A8A] hover:bg-blue-800 text-white font-bold py-2.5 text-sm cursor-pointer"
+                  >
+                    {savingArticle ? 'Đang lưu...' : editingArticleId ? 'Cập nhật bài viết' : 'Đăng bài viết'}
+                  </button>
+                  {editingArticleId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingArticleId(null);
+                        setArticleForm({
+                          title: '',
+                          category: 'Góc học tập',
+                          readTime: '4 phút đọc',
+                          date: new Date().toISOString().slice(0, 10),
+                          summary: '',
+                          content: '',
+                        });
+                      }}
+                      className="rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold cursor-pointer"
+                    >
+                      Hủy
+                    </button>
+                  )}
+                </div>
+              </form>
+            </div>
+
+            <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+              <h2 className="text-lg font-extrabold text-slate-900 mb-4">
+                Bài viết Tin tức &amp; Góc học tập ({articles.length})
+              </h2>
+              <div className="space-y-3">
+                {articles.map((art) => (
+                  <div
+                    key={art.id}
+                    className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-start justify-between gap-3"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <span className="text-[11px] font-bold uppercase text-[#0D9488]">
+                        {art.category} • {art.date}
+                      </span>
+                      <p className="font-bold text-slate-900 mt-0.5">{art.title}</p>
+                      <p className="text-xs text-slate-500 mt-1 line-clamp-2">{art.summary}</p>
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingArticleId(art.id);
+                          setArticleForm({
+                            title: art.title,
+                            category: art.category,
+                            readTime: art.readTime,
+                            date: art.date,
+                            summary: art.summary,
+                            content: art.content,
+                          });
+                        }}
+                        className="text-xs font-bold text-[#1E3A8A] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Pencil className="h-3.5 w-3.5" /> Sửa
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteArticle(art.id)}
+                        className="text-xs font-bold text-red-600 hover:underline inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" /> Xóa
+                      </button>
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
           </div>

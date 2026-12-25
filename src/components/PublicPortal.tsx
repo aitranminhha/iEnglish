@@ -12,6 +12,7 @@ import {
   Menu,
   Phone,
   Play,
+  Search,
   ShieldCheck,
   Trophy,
   X,
@@ -49,6 +50,8 @@ export function PublicPortal({
   const [consultSubmitting, setConsultSubmitting] = useState(false);
   const [consultError, setConsultError] = useState<string | null>(null);
   const [readingArticle, setReadingArticle] = useState<Article | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
 
   const categories = useMemo(() => {
     const unique = Array.from(new Set(courses.map((c) => c.category)));
@@ -136,6 +139,18 @@ export function PublicPortal({
           </nav>
 
           <div className="flex items-center gap-3">
+            <button
+              type="button"
+              aria-label="Tìm kiếm khóa học, bài viết, học viên"
+              title="Tìm kiếm"
+              onClick={() => {
+                setSearchQuery('');
+                setSearchOpen(true);
+              }}
+              className="p-2.5 rounded-full text-slate-600 hover:text-[#1E3A8A] hover:bg-slate-100 border border-slate-200 transition cursor-pointer"
+            >
+              <Search className="h-4 w-4" />
+            </button>
             <button
               type="button"
               id="header-lms-btn"
@@ -657,6 +672,138 @@ export function PublicPortal({
               >
                 Nhận tư vấn lộ trình học
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Search Modal */}
+      {searchOpen && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center bg-slate-900/60 backdrop-blur-sm p-4 pt-20">
+          <div className="bg-white rounded-2xl max-w-2xl w-full p-5 shadow-2xl relative animate-ie-fade">
+            <div className="flex items-center gap-3 border-b border-slate-200 pb-3">
+              <Search className="h-5 w-5 text-[#1E3A8A] shrink-0" />
+              <input
+                type="text"
+                autoFocus
+                placeholder="Tìm khóa học (IELTS, giao tiếp...), bài viết hoặc học viên vinh danh..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="w-full text-sm outline-none text-slate-900"
+              />
+              <button
+                type="button"
+                aria-label="Đóng tìm kiếm"
+                onClick={() => setSearchOpen(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="mt-4 max-h-[60vh] overflow-y-auto space-y-4">
+              {(() => {
+                const q = searchQuery.trim().toLowerCase();
+                const matchedCourses = courses.filter(
+                  (c) =>
+                    !q ||
+                    c.title.toLowerCase().includes(q) ||
+                    c.category.toLowerCase().includes(q) ||
+                    c.level.toLowerCase().includes(q)
+                );
+                const matchedArticles = articles.filter(
+                  (a) =>
+                    !q ||
+                    a.title.toLowerCase().includes(q) ||
+                    a.summary.toLowerCase().includes(q) ||
+                    a.category.toLowerCase().includes(q)
+                );
+                const matchedHonors = honors.filter(
+                  (h) =>
+                    !q ||
+                    h.name.toLowerCase().includes(q) ||
+                    h.className.toLowerCase().includes(q) ||
+                    h.achievement.toLowerCase().includes(q)
+                );
+
+                if (matchedCourses.length === 0 && matchedArticles.length === 0 && matchedHonors.length === 0) {
+                  return (
+                    <p className="py-8 text-center text-sm text-slate-400">
+                      Không tìm thấy kết quả phù hợp cho “{searchQuery}”.
+                    </p>
+                  );
+                }
+
+                return (
+                  <>
+                    {matchedCourses.length > 0 && (
+                      <div>
+                        <p className="text-[11px] font-bold uppercase text-[#0D9488] mb-2">Khóa học</p>
+                        <div className="space-y-1.5">
+                          {matchedCourses.slice(0, 4).map((c) => (
+                            <button
+                              key={c.id}
+                              type="button"
+                              onClick={() => {
+                                setSearchOpen(false);
+                                scrollToSection('courses');
+                              }}
+                              className="w-full text-left px-3.5 py-2.5 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200 flex items-center justify-between gap-2 cursor-pointer"
+                            >
+                              <span className="font-bold text-sm text-slate-900">{c.title}</span>
+                              <span className="text-xs font-bold text-[#1E3A8A] shrink-0">{c.price}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {matchedArticles.length > 0 && (
+                      <div>
+                        <p className="text-[11px] font-bold uppercase text-[#F59E0B] mb-2">
+                          Tin tức &amp; Góc học tập
+                        </p>
+                        <div className="space-y-1.5">
+                          {matchedArticles.slice(0, 4).map((a) => (
+                            <button
+                              key={a.id}
+                              type="button"
+                              onClick={() => {
+                                setSearchOpen(false);
+                                setReadingArticle(a);
+                              }}
+                              className="w-full text-left px-3.5 py-2.5 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200 cursor-pointer"
+                            >
+                              <p className="font-bold text-sm text-slate-900">{a.title}</p>
+                              <p className="text-xs text-slate-500 truncate">{a.summary}</p>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {matchedHonors.length > 0 && (
+                      <div>
+                        <p className="text-[11px] font-bold uppercase text-[#1E3A8A] mb-2">Vinh danh học viên</p>
+                        <div className="space-y-1.5">
+                          {matchedHonors.slice(0, 3).map((h) => (
+                            <button
+                              key={h.id}
+                              type="button"
+                              onClick={() => {
+                                setSearchOpen(false);
+                                scrollToSection('honors');
+                              }}
+                              className="w-full text-left px-3.5 py-2.5 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200 flex items-center justify-between gap-2 cursor-pointer"
+                            >
+                              <span className="font-bold text-sm text-slate-900">
+                                #{h.rank} {h.name} ({h.className})
+                              </span>
+                              <span className="text-xs font-bold text-[#0D9488]">{h.score}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
             </div>
           </div>
         </div>
