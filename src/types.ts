@@ -11,6 +11,7 @@ export interface UserProfile {
   streakDays: number;
   courseProgress: number;
   enrolledCourseTitle: string;
+  enrolledClassId?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -60,6 +61,8 @@ export interface Assignment {
   duration: string;
   deadline: string;
   description?: string;
+  classId?: string;
+  className?: string;
   teacherId: string;
   teacherName: string;
   createdAt: string;
@@ -85,8 +88,38 @@ export interface Exam {
   description: string;
   durationSeconds: number;
   questions: QuizQuestion[];
+  classId?: string;
+  className?: string;
   teacherId?: string;
+  teacherName?: string;
   createdAt?: string;
+}
+
+export interface HonorStudent {
+  id: string;
+  name: string;
+  avatarUrl: string;
+  className: string;
+  courseTitle: string;
+  score: string;
+  rank: number;
+  achievement: string;
+  order?: number;
+}
+
+export interface LessonPlan {
+  id: string;
+  title: string;
+  classId: string;
+  className: string;
+  lessonDate: string;
+  objectives: string;
+  content: string;
+  homeworkNote?: string;
+  teacherId: string;
+  teacherName: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface ExamAttempt {

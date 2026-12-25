@@ -15,6 +15,8 @@ import {
   SEED_SUBMISSIONS,
   SEED_CONSULTATIONS,
   PRONUNCIATION_SENTENCES,
+  SEED_HONOR_STUDENTS,
+  SEED_LESSON_PLANS,
 } from './seedData.js';
 import { scorePronunciation } from './pronunciationScore.js';
 
@@ -52,6 +54,8 @@ async function ensureSeeded() {
         { name: 'exams', items: SEED_EXAMS },
         { name: 'submissions', items: SEED_SUBMISSIONS },
         { name: 'consultations', items: SEED_CONSULTATIONS },
+        { name: 'honorStudents', items: SEED_HONOR_STUDENTS },
+        { name: 'lessonPlans', items: SEED_LESSON_PLANS },
       ];
 
       for (const col of checks) {
@@ -164,13 +168,15 @@ app.get('/api/health', (_req, res) => {
 app.get('/api/public/catalog', async (_req, res) => {
   try {
     await ensureSeeded();
-    const [coursesSnap, articlesSnap] = await Promise.all([
+    const [coursesSnap, articlesSnap, honorsSnap] = await Promise.all([
       db.collection('courses').orderBy('order', 'asc').get(),
       db.collection('articles').orderBy('order', 'asc').get(),
+      db.collection('honorStudents').orderBy('rank', 'asc').get(),
     ]);
     const courses = coursesSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
     const articles = articlesSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
-    return res.json({ courses, articles });
+    const honors = honorsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    return res.json({ courses, articles, honors });
   } catch (err) {
     console.error('GET /api/public/catalog error:', err?.message || err);
     return res.status(500).json({ error: 'Không thể tải danh mục khóa học và bài viết.' });
@@ -276,15 +282,24 @@ function sanitizeExamForStudent(docSnap) {
     description: data.description || '',
     durationSeconds: data.durationSeconds || 300,
     questions: safeQuestions,
+    classId: data.classId || 'ALL',
+    className: data.className || 'Tất cả các lớp',
+    teacherId: data.teacherId || '',
+    teacherName: data.teacherName || '',
     createdAt: data.createdAt || '',
   };
 }
 
-app.get('/api/exams', verifyBearerToken, async (_req, res) => {
+app.get('/api/exams', verifyBearerToken, async (req, res) => {
   try {
     await ensureSeeded();
-    const snap = await db.collection('exams').get();
-    const exams = snap.docs.map(sanitizeExamForStudent);
+    const [snap, requester] = await Promise.all([db.collection('exams').get(), getRequesterProfile(req)]);
+    let exams = snap.docs.map(sanitizeExamForStudent);
+    if (requester.role === 'STUDENT' && requester.userData?.enrolledClassId) {
+      const myClassId = requester.userData.enrolledClassId;
+      exams = exams.filter((e) => !e.classId || e.classId === 'ALL' || e.classId === myClassId);
+    }
+    exams.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
     return res.json({ exams });
   } catch (err) {
     console.error('GET /api/exams error:', err?.message || err);
@@ -562,8 +577,24 @@ app.patch('/api/submissions/:id/grade', verifyBearerToken, requireTeacherOrAdmin
 });
 
 // ==========================================
-// TEACHER ASSIGNMENTS & CLASSES
+// TEACHER ASSIGNMENTS, EXAMS, CLASSES & LESSON PLANS
 // ==========================================
+async function resolveTargetClass(classIdRaw, req) {
+  const classId = typeof classIdRaw === 'string' ? classIdRaw.trim() : '';
+  if (!classId || classId === 'ALL') {
+    return { classId: 'ALL', className: 'Tất cả các lớp' };
+  }
+  const clsSnap = await db.collection('classes').doc(classId).get();
+  if (!clsSnap.exists) {
+    return { errorStatus: 404, error: 'Không tìm thấy lớp học được chọn.' };
+  }
+  const clsData = clsSnap.data();
+  if (req.requester.role !== 'ADMIN' && clsData.teacherId !== req.user.uid) {
+    return { errorStatus: 403, error: 'Bạn chỉ được giao bài cho lớp do mình phụ trách hoặc Toàn bộ các lớp.' };
+  }
+  return { classId: clsSnap.id, className: clsData.name || 'Lớp học LMS' };
+}
+
 app.post('/api/teacher/assignments', verifyBearerToken, requireTeacherOrAdmin, async (req, res) => {
   try {
     const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
@@ -579,6 +610,11 @@ app.post('/api/teacher/assignments', verifyBearerToken, requireTeacherOrAdmin, a
       return res.status(400).json({ error: 'Vui lòng chọn hạn nộp hợp lệ.' });
     }
 
+    const clsTarget = await resolveTargetClass(req.body?.classId, req);
+    if (clsTarget.error) {
+      return res.status(clsTarget.errorStatus).json({ error: clsTarget.error });
+    }
+
     const now = new Date().toISOString();
     const docData = {
       title,
@@ -586,6 +622,8 @@ app.post('/api/teacher/assignments', verifyBearerToken, requireTeacherOrAdmin, a
       duration: duration.slice(0, 60) || '45 phút',
       deadline,
       description: description.slice(0, 1500),
+      classId: clsTarget.classId,
+      className: clsTarget.className,
       teacherId: req.user.uid,
       teacherName: req.requester.displayName,
       createdAt: now,
@@ -596,6 +634,69 @@ app.post('/api/teacher/assignments', verifyBearerToken, requireTeacherOrAdmin, a
   } catch (err) {
     console.error('POST /api/teacher/assignments error:', err?.message || err);
     return res.status(500).json({ error: 'Không thể tạo bài tập mới.' });
+  }
+});
+
+app.post('/api/teacher/exams', verifyBearerToken, requireTeacherOrAdmin, async (req, res) => {
+  try {
+    const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+    const description = typeof req.body?.description === 'string' ? req.body.description.trim() : '';
+    const durationMinutes = Math.max(1, Math.min(180, Math.floor(Number(req.body?.durationMinutes) || 15)));
+    const rawQuestions = Array.isArray(req.body?.questions) ? req.body.questions : [];
+
+    if (title.length < 3 || title.length > 200) {
+      return res.status(400).json({ error: 'Tiêu đề đề thi phải từ 3 đến 200 ký tự.' });
+    }
+    if (rawQuestions.length === 0 || rawQuestions.length > 50) {
+      return res.status(400).json({ error: 'Đề thi trắc nghiệm cần từ 1 đến 50 câu hỏi.' });
+    }
+
+    const cleanQuestions = [];
+    for (let i = 0; i < rawQuestions.length; i += 1) {
+      const q = rawQuestions[i];
+      const qText = typeof q?.question === 'string' ? q.question.trim() : '';
+      const options = Array.isArray(q?.options)
+        ? q.options.map((o) => String(o || '').trim()).filter(Boolean).slice(0, 6)
+        : [];
+      const correct = Math.floor(Number(q?.correct));
+      const explanation = typeof q?.explanation === 'string' ? q.explanation.trim().slice(0, 600) : '';
+      if (!qText || options.length < 2 || !Number.isInteger(correct) || correct < 0 || correct >= options.length) {
+        return res.status(400).json({
+          error: `Câu hỏi số ${i + 1} chưa hợp lệ (cần nội dung, ít nhất 2 đáp án và đáp án đúng).`,
+        });
+      }
+      cleanQuestions.push({
+        id: i + 1,
+        question: qText.slice(0, 600),
+        options,
+        correct,
+        explanation: explanation || 'Xem lại kiến thức trọng tâm của bài học.',
+      });
+    }
+
+    const clsTarget = await resolveTargetClass(req.body?.classId, req);
+    if (clsTarget.error) {
+      return res.status(clsTarget.errorStatus).json({ error: clsTarget.error });
+    }
+
+    const now = new Date().toISOString();
+    const docData = {
+      title,
+      description: description.slice(0, 600) || `Đề thi trắc nghiệm (${cleanQuestions.length} câu)`,
+      durationSeconds: durationMinutes * 60,
+      questions: cleanQuestions,
+      classId: clsTarget.classId,
+      className: clsTarget.className,
+      teacherId: req.user.uid,
+      teacherName: req.requester.displayName,
+      createdAt: now,
+    };
+
+    const ref = await db.collection('exams').add(docData);
+    return res.status(201).json({ id: ref.id, ...docData });
+  } catch (err) {
+    console.error('POST /api/teacher/exams error:', err?.message || err);
+    return res.status(500).json({ error: 'Không thể xuất bản đề thi trắc nghiệm.' });
   }
 });
 
@@ -633,6 +734,178 @@ app.post('/api/teacher/classes', verifyBearerToken, requireTeacherOrAdmin, async
   } catch (err) {
     console.error('POST /api/teacher/classes error:', err?.message || err);
     return res.status(500).json({ error: 'Không thể tạo lớp học mới.' });
+  }
+});
+
+app.patch('/api/teacher/classes/:id', verifyBearerToken, requireTeacherOrAdmin, async (req, res) => {
+  try {
+    const ref = db.collection('classes').doc(req.params.id);
+    const snap = await ref.get();
+    if (!snap.exists) {
+      return res.status(404).json({ error: 'Không tìm thấy lớp học.' });
+    }
+    const existing = snap.data();
+    if (req.requester.role !== 'ADMIN' && existing.teacherId !== req.user.uid) {
+      return res.status(403).json({ error: 'Bạn chỉ có thể chỉnh sửa lớp học do mình phụ trách.' });
+    }
+
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : existing.name;
+    const courseTitle = typeof req.body?.courseTitle === 'string' ? req.body.courseTitle.trim() : existing.courseTitle;
+    const schedule = typeof req.body?.schedule === 'string' ? req.body.schedule.trim() : existing.schedule;
+    const location = typeof req.body?.location === 'string' ? req.body.location.trim() : existing.location;
+    const mode = typeof req.body?.mode === 'string' ? req.body.mode.trim() : existing.mode;
+    const studentCount = Math.floor(Number(req.body?.studentCount ?? existing.studentCount));
+
+    if (!name || !courseTitle || !schedule || !location) {
+      return res.status(400).json({ error: 'Thông tin lớp học không được để trống.' });
+    }
+    if (!Number.isInteger(studentCount) || studentCount < 0 || studentCount > 500) {
+      return res.status(400).json({ error: 'Sĩ số học viên phải từ 0 đến 500.' });
+    }
+
+    const updatedAt = new Date().toISOString();
+    const updateData = {
+      name: name.slice(0, 140),
+      courseTitle: courseTitle.slice(0, 160),
+      schedule: schedule.slice(0, 160),
+      location: location.slice(0, 200),
+      mode: mode.slice(0, 60) || 'Trực tiếp',
+      studentCount,
+      updatedAt,
+    };
+    await ref.update(updateData);
+    return res.json({ id: ref.id, ...existing, ...updateData });
+  } catch (err) {
+    console.error('PATCH /api/teacher/classes/:id error:', err?.message || err);
+    return res.status(500).json({ error: 'Không thể cập nhật thông tin lớp học.' });
+  }
+});
+
+app.get('/api/teacher/lesson-plans', verifyBearerToken, requireTeacherOrAdmin, async (req, res) => {
+  try {
+    await ensureSeeded();
+    const snap =
+      req.requester.role === 'ADMIN'
+        ? await db.collection('lessonPlans').get()
+        : await db.collection('lessonPlans').where('teacherId', '==', req.user.uid).get();
+    const lessonPlans = snap.docs
+      .map((d) => ({ id: d.id, ...d.data() }))
+      .sort((a, b) => (b.updatedAt || b.createdAt || '').localeCompare(a.updatedAt || a.createdAt || ''));
+    return res.json({ lessonPlans });
+  } catch (err) {
+    console.error('GET /api/teacher/lesson-plans error:', err?.message || err);
+    return res.status(500).json({ error: 'Không thể tải danh sách giáo án.' });
+  }
+});
+
+app.post('/api/teacher/lesson-plans', verifyBearerToken, requireTeacherOrAdmin, async (req, res) => {
+  try {
+    const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+    const lessonDate = typeof req.body?.lessonDate === 'string' ? req.body.lessonDate.trim() : '';
+    const objectives = typeof req.body?.objectives === 'string' ? req.body.objectives.trim() : '';
+    const content = typeof req.body?.content === 'string' ? req.body.content.trim() : '';
+    const homeworkNote = typeof req.body?.homeworkNote === 'string' ? req.body.homeworkNote.trim() : '';
+
+    if (title.length < 2 || title.length > 200 || !content) {
+      return res.status(400).json({ error: 'Vui lòng nhập tiêu đề và nội dung giáo án.' });
+    }
+
+    const clsTarget = await resolveTargetClass(req.body?.classId, req);
+    if (clsTarget.error) {
+      return res.status(clsTarget.errorStatus).json({ error: clsTarget.error });
+    }
+
+    const now = new Date().toISOString();
+    const docData = {
+      title,
+      classId: clsTarget.classId,
+      className: clsTarget.className,
+      lessonDate: lessonDate.slice(0, 40) || getTodayDateKey(),
+      objectives: objectives.slice(0, 1000),
+      content: content.slice(0, 8000),
+      homeworkNote: homeworkNote.slice(0, 1000),
+      teacherId: req.user.uid,
+      teacherName: req.requester.displayName,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const ref = await db.collection('lessonPlans').add(docData);
+    return res.status(201).json({ id: ref.id, ...docData });
+  } catch (err) {
+    console.error('POST /api/teacher/lesson-plans error:', err?.message || err);
+    return res.status(500).json({ error: 'Không thể lưu giáo án.' });
+  }
+});
+
+app.patch('/api/teacher/lesson-plans/:id', verifyBearerToken, requireTeacherOrAdmin, async (req, res) => {
+  try {
+    const ref = db.collection('lessonPlans').doc(req.params.id);
+    const snap = await ref.get();
+    if (!snap.exists) {
+      return res.status(404).json({ error: 'Không tìm thấy giáo án.' });
+    }
+    const existing = snap.data();
+    if (req.requester.role !== 'ADMIN' && existing.teacherId !== req.user.uid) {
+      return res.status(403).json({ error: 'Bạn chỉ được sửa giáo án của mình.' });
+    }
+
+    const title = typeof req.body?.title === 'string' ? req.body.title.trim() : existing.title;
+    const lessonDate = typeof req.body?.lessonDate === 'string' ? req.body.lessonDate.trim() : existing.lessonDate;
+    const objectives = typeof req.body?.objectives === 'string' ? req.body.objectives.trim() : existing.objectives;
+    const content = typeof req.body?.content === 'string' ? req.body.content.trim() : existing.content;
+    const homeworkNote =
+      typeof req.body?.homeworkNote === 'string' ? req.body.homeworkNote.trim() : existing.homeworkNote || '';
+
+    if (!title || !content) {
+      return res.status(400).json({ error: 'Tiêu đề và nội dung giáo án không được để trống.' });
+    }
+
+    let classId = existing.classId;
+    let className = existing.className;
+    if (typeof req.body?.classId === 'string') {
+      const clsTarget = await resolveTargetClass(req.body.classId, req);
+      if (clsTarget.error) {
+        return res.status(clsTarget.errorStatus).json({ error: clsTarget.error });
+      }
+      classId = clsTarget.classId;
+      className = clsTarget.className;
+    }
+
+    const updatedAt = new Date().toISOString();
+    const updateData = {
+      title: title.slice(0, 200),
+      classId,
+      className,
+      lessonDate: lessonDate.slice(0, 40),
+      objectives: objectives.slice(0, 1000),
+      content: content.slice(0, 8000),
+      homeworkNote: homeworkNote.slice(0, 1000),
+      updatedAt,
+    };
+    await ref.update(updateData);
+    return res.json({ id: ref.id, ...existing, ...updateData });
+  } catch (err) {
+    console.error('PATCH /api/teacher/lesson-plans/:id error:', err?.message || err);
+    return res.status(500).json({ error: 'Không thể cập nhật giáo án.' });
+  }
+});
+
+app.delete('/api/teacher/lesson-plans/:id', verifyBearerToken, requireTeacherOrAdmin, async (req, res) => {
+  try {
+    const ref = db.collection('lessonPlans').doc(req.params.id);
+    const snap = await ref.get();
+    if (!snap.exists) {
+      return res.status(404).json({ error: 'Không tìm thấy giáo án.' });
+    }
+    if (req.requester.role !== 'ADMIN' && snap.data()?.teacherId !== req.user.uid) {
+      return res.status(403).json({ error: 'Bạn chỉ được xóa giáo án của mình.' });
+    }
+    await ref.delete();
+    return res.json({ ok: true, id: req.params.id });
+  } catch (err) {
+    console.error('DELETE /api/teacher/lesson-plans/:id error:', err?.message || err);
+    return res.status(500).json({ error: 'Không thể xóa giáo án.' });
   }
 });
 
@@ -912,7 +1185,7 @@ app.patch('/api/admin/orders/:id', verifyBearerToken, requireAdmin, async (req, 
 app.get('/api/admin/overview', verifyBearerToken, requireAdmin, async (_req, res) => {
   try {
     await ensureSeeded();
-    const [usersSnap, coursesSnap, consultationsSnap, submissionsSnap, assignmentsSnap, attemptsSnap, ordersSnap] =
+    const [usersSnap, coursesSnap, consultationsSnap, submissionsSnap, assignmentsSnap, attemptsSnap, ordersSnap, classesSnap] =
       await Promise.all([
         db.collection('users').get(),
         db.collection('courses').get(),
@@ -921,6 +1194,7 @@ app.get('/api/admin/overview', verifyBearerToken, requireAdmin, async (_req, res
         db.collection('assignments').get(),
         db.collection('examAttempts').get(),
         db.collection('orders').get(),
+        db.collection('classes').get(),
       ]);
 
     const users = usersSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
@@ -931,6 +1205,7 @@ app.get('/api/admin/overview', verifyBearerToken, requireAdmin, async (_req, res
     const orders = ordersSnap.docs
       .map((d) => ({ id: d.id, ...d.data() }))
       .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+    const classes = classesSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
 
     const pendingSubmissions = submissionsSnap.docs.filter((d) => d.data()?.status === 'pending').length;
     const newConsultations = consultations.filter((c) => c.status === 'Mới').length;
@@ -953,6 +1228,7 @@ app.get('/api/admin/overview', verifyBearerToken, requireAdmin, async (_req, res
       consultations,
       courses,
       orders,
+      classes,
     });
   } catch (err) {
     console.error('GET /api/admin/overview error:', err?.message || err);
@@ -1001,6 +1277,37 @@ app.patch('/api/admin/users/:uid/role', verifyBearerToken, requireAdmin, async (
   } catch (err) {
     console.error('PATCH /api/admin/users/:uid/role error:', err?.message || err);
     return res.status(500).json({ error: 'Không thể cập nhật vai trò người dùng.' });
+  }
+});
+
+app.patch('/api/admin/users/:uid/class', verifyBearerToken, requireAdmin, async (req, res) => {
+  try {
+    const classId = typeof req.body?.classId === 'string' ? req.body.classId.trim() : '';
+    const ref = db.collection('users').doc(req.params.uid);
+    const snap = await ref.get();
+    if (!snap.exists) {
+      return res.status(404).json({ error: 'Không tìm thấy người dùng.' });
+    }
+
+    let enrolledClassId = '';
+    let enrolledCourseTitle = snap.data()?.enrolledCourseTitle || 'Luyện Thi IELTS 6.5+';
+    if (classId) {
+      const clsSnap = await db.collection('classes').doc(classId).get();
+      if (!clsSnap.exists) {
+        return res.status(404).json({ error: 'Không tìm thấy lớp học.' });
+      }
+      enrolledClassId = clsSnap.id;
+      if (clsSnap.data()?.courseTitle) {
+        enrolledCourseTitle = clsSnap.data().courseTitle;
+      }
+    }
+
+    const updatedAt = new Date().toISOString();
+    await ref.update({ enrolledClassId, enrolledCourseTitle, updatedAt });
+    return res.json({ id: ref.id, ...snap.data(), enrolledClassId, enrolledCourseTitle, updatedAt });
+  } catch (err) {
+    console.error('PATCH /api/admin/users/:uid/class error:', err?.message || err);
+    return res.status(500).json({ error: 'Không thể gán lớp học cho học viên.' });
   }
 });
 

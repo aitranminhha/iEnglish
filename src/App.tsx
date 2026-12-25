@@ -24,6 +24,7 @@ import type {
   Course,
   Exam,
   ExamAttempt,
+  HonorStudent,
   PaymentConfig,
   Submission,
   TuitionOrder,
@@ -39,6 +40,7 @@ export default function App() {
   // Public catalog persisted in Firestore via backend API
   const [courses, setCourses] = useState<Course[]>([]);
   const [articles, setArticles] = useState<Article[]>([]);
+  const [honors, setHonors] = useState<HonorStudent[]>([]);
   const [catalogLoading, setCatalogLoading] = useState(true);
 
   // Auth & profile state
@@ -75,10 +77,28 @@ export default function App() {
       const data = await res.json();
       setCourses(data.courses || []);
       setArticles(data.articles || []);
+      setHonors(data.honors || []);
     } catch (err) {
       console.error('Failed to load catalog:', err);
     } finally {
       setCatalogLoading(false);
+    }
+  }, []);
+
+  const refreshExams = useCallback(async () => {
+    const currentUser = auth.currentUser;
+    if (!currentUser) return;
+    try {
+      const token = await currentUser.getIdToken();
+      const res = await fetch('/api/exams', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setExams(data.exams || []);
+      }
+    } catch {
+      // ignore transient error
     }
   }, []);
 
@@ -351,6 +371,7 @@ export default function App() {
         <PublicPortal
           courses={courses}
           articles={articles}
+          honors={honors}
           catalogLoading={catalogLoading}
           userProfile={profile}
           onOpenLms={handleOpenLms}
@@ -366,6 +387,7 @@ export default function App() {
           classes={classes}
           assignments={assignments}
           exams={exams}
+          honors={honors}
           mySubmissions={mySubmissions}
           myAttempts={myAttempts}
           initialTab={studentInitialTab}
@@ -381,6 +403,7 @@ export default function App() {
           classes={classes}
           submissions={submissions}
           assignments={assignments}
+          onExamCreated={refreshExams}
           onSwitchView={setView}
           onSignOut={handleSignOut}
           showToast={showToast}

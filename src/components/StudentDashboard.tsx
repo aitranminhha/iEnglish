@@ -33,6 +33,7 @@ import type {
   Exam,
   ExamAttempt,
   ExamQuestionResult,
+  HonorStudent,
   PaymentConfig,
   Submission,
   TuitionOrder,
@@ -44,6 +45,7 @@ interface StudentDashboardProps {
   classes: ClassRoom[];
   assignments: Assignment[];
   exams: Exam[];
+  honors: HonorStudent[];
   mySubmissions: Submission[];
   myAttempts: ExamAttempt[];
   initialTab?: 'overview' | 'homework' | 'exam' | 'pronunciation' | 'grades' | 'tuition';
@@ -57,6 +59,7 @@ export function StudentDashboard({
   classes,
   assignments,
   exams,
+  honors,
   mySubmissions,
   myAttempts,
   initialTab = 'overview',
@@ -67,6 +70,12 @@ export function StudentDashboard({
   const [tab, setTab] = useState<'overview' | 'homework' | 'exam' | 'pronunciation' | 'grades' | 'tuition'>(
     initialTab
   );
+  const visibleAssignments = useMemo(() => {
+    if (!profile.enrolledClassId) return assignments;
+    return assignments.filter(
+      (a) => !a.classId || a.classId === 'ALL' || a.classId === profile.enrolledClassId
+    );
+  }, [assignments, profile.enrolledClassId]);
   const [selectedExamId, setSelectedExamId] = useState<string>('');
   const [examStarted, setExamStarted] = useState(false);
   const [examSubmitted, setExamSubmitted] = useState(false);
@@ -434,6 +443,42 @@ export function StudentDashboard({
                 )}
               </div>
             </div>
+            {honors.length > 0 && (
+              <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+                <div className="flex items-center justify-between mb-4">
+                  <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+                    <Trophy className="h-5 w-5 text-[#F59E0B]" /> Vinh danh Học viên Xuất sắc
+                  </h2>
+                  <span className="text-xs font-semibold text-[#0D9488]">Bảng vàng thành tích iEnglish</span>
+                </div>
+                <div className="grid sm:grid-cols-3 gap-4">
+                  {honors.slice(0, 3).map((h) => (
+                    <div
+                      key={h.id}
+                      className={`rounded-xl p-4 border flex items-center gap-3 ${
+                        h.rank === 1 ? 'bg-amber-50/70 border-amber-200' : 'bg-slate-50 border-slate-200'
+                      }`}
+                    >
+                      <div className="relative shrink-0">
+                        <img
+                          src={h.avatarUrl}
+                          alt={h.name}
+                          className="h-12 w-12 rounded-full object-cover border border-white shadow-sm"
+                        />
+                        <span className="absolute -bottom-1 -right-1 h-5 w-5 rounded-full bg-[#1E3A8A] text-white text-[10px] font-extrabold flex items-center justify-center">
+                          #{h.rank}
+                        </span>
+                      </div>
+                      <div className="min-w-0">
+                        <p className="font-bold text-sm text-slate-900 truncate">{h.name}</p>
+                        <p className="text-[11px] text-slate-500 truncate">{h.className}</p>
+                        <p className="text-xs font-extrabold text-[#0D9488] mt-0.5">{h.score}</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -442,11 +487,11 @@ export function StudentDashboard({
             <div>
               <h1 className="text-2xl font-extrabold text-slate-900">Bài tập về nhà được giao</h1>
               <p className="text-sm text-slate-500 mt-0.5">
-                Nộp bài tự luận hoặc dàn ý Speaking trực tiếp để giáo viên chấm điểm và nhận xét.
+                Nộp bài tự luận hoặc ghi âm Speaking trực tiếp để giáo viên chấm điểm và nhận xét.
               </p>
             </div>
             <div className="space-y-4">
-              {assignments.map((item) => {
+              {visibleAssignments.map((item) => {
                 const alreadySubmitted = mySubmissions.find((s) => s.assignmentId === item.id);
                 return (
                   <div
@@ -454,9 +499,12 @@ export function StudentDashboard({
                     className="bg-white rounded-2xl border border-slate-200 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm"
                   >
                     <div className="space-y-1">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="inline-block rounded-full bg-blue-100 text-[#1E3A8A] px-2.5 py-0.5 text-xs font-bold">
                           {item.type}
+                        </span>
+                        <span className="inline-block rounded-full bg-slate-100 text-slate-700 px-2.5 py-0.5 text-xs font-semibold">
+                          {item.className || 'Tất cả các lớp'}
                         </span>
                         {alreadySubmitted && (
                           <span className="inline-block rounded-full bg-teal-100 text-teal-800 px-2.5 py-0.5 text-xs font-bold">

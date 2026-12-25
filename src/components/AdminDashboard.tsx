@@ -17,6 +17,7 @@ import { auth } from '../lib/firebase';
 import type {
   AdminStats,
   AppView,
+  ClassRoom,
   Consultation,
   Course,
   TuitionOrder,
@@ -46,6 +47,7 @@ export function AdminDashboard({
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [courses, setCourses] = useState<Course[]>([]);
   const [orders, setOrders] = useState<TuitionOrder[]>([]);
+  const [classes, setClasses] = useState<ClassRoom[]>([]);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
   const [paymentForm, setPaymentForm] = useState({
@@ -92,6 +94,7 @@ export function AdminDashboard({
       setUsers(data.users || []);
       setCourses(data.courses || []);
       setOrders(data.orders || []);
+      setClasses(data.classes || []);
 
       if (payRes.ok) {
         const payData = await payRes.json();
@@ -529,6 +532,7 @@ export function AdminDashboard({
                     <th className="py-3.5 px-6 font-bold">Họ và tên</th>
                     <th className="py-3.5 px-6 font-bold">Email</th>
                     <th className="py-3.5 px-6 font-bold">Streak / Tiến độ</th>
+                    <th className="py-3.5 px-6 font-bold">Xếp lớp học</th>
                     <th className="py-3.5 px-6 font-bold">Vai trò hiện tại</th>
                     <th className="py-3.5 px-6 font-bold text-right">Phân quyền</th>
                   </tr>
@@ -540,6 +544,53 @@ export function AdminDashboard({
                       <td className="py-4 px-6 text-slate-600">{u.email}</td>
                       <td className="py-4 px-6 text-xs text-slate-500">
                         {u.streakDays || 0} ngày • {u.courseProgress || 0}%
+                      </td>
+                      <td className="py-4 px-6">
+                        <select
+                          aria-label={`Chọn lớp học cho ${u.displayName}`}
+                          value={u.enrolledClassId || ''}
+                          onChange={async (e) => {
+                            const classId = e.target.value;
+                            const cur = auth.currentUser;
+                            if (!cur) return;
+                            try {
+                              const tk = await cur.getIdToken();
+                              const r = await fetch(`/api/admin/users/${encodeURIComponent(u.uid)}/class`, {
+                                method: 'PATCH',
+                                headers: {
+                                  'Content-Type': 'application/json',
+                                  Authorization: `Bearer ${tk}`,
+                                },
+                                body: JSON.stringify({ classId }),
+                              });
+                              if (r.ok) {
+                                const updated = await r.json();
+                                setUsers((prev) =>
+                                  prev.map((x) =>
+                                    x.uid === u.uid
+                                      ? {
+                                          ...x,
+                                          enrolledClassId: updated.enrolledClassId,
+                                          enrolledCourseTitle: updated.enrolledCourseTitle,
+                                        }
+                                      : x
+                                  )
+                                );
+                                showToast('Đã cập nhật lớp học cho học viên!');
+                              }
+                            } catch {
+                              showToast('Không thể cập nhật lớp học.', 'warning');
+                            }
+                          }}
+                          className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white outline-none max-w-[190px]"
+                        >
+                          <option value="">Tất cả lớp (Chưa xếp lớp)</option>
+                          {classes.map((cls) => (
+                            <option key={cls.id} value={cls.id}>
+                              {cls.name}
+                            </option>
+                          ))}
+                        </select>
                       </td>
                       <td className="py-4 px-6">
                         <span

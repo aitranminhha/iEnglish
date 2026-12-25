@@ -13,14 +13,16 @@ import {
   Phone,
   Play,
   ShieldCheck,
+  Trophy,
   X,
 } from 'lucide-react';
 import { IELogo } from './IELogo';
-import type { Article, Course, UserProfile } from '../types';
+import type { Article, Course, HonorStudent, UserProfile } from '../types';
 
 interface PublicPortalProps {
   courses: Course[];
   articles: Article[];
+  honors: HonorStudent[];
   catalogLoading: boolean;
   userProfile: UserProfile | null;
   onOpenLms: (preferredView?: 'student' | 'teacher' | 'admin') => void;
@@ -32,6 +34,7 @@ interface PublicPortalProps {
 export function PublicPortal({
   courses,
   articles,
+  honors,
   catalogLoading,
   userProfile,
   onOpenLms,
@@ -363,6 +366,75 @@ export function PublicPortal({
           </div>
         )}
       </section>
+
+      {/* Honor Roll / Vinh danh Học viên */}
+      {honors.length > 0 && (
+        <section id="honors" className="py-16 bg-gradient-to-b from-slate-50 to-white border-t border-slate-200 w-full">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div className="text-center max-w-2xl mx-auto mb-10">
+              <span className="inline-flex items-center gap-1.5 text-sm font-bold uppercase tracking-wider text-[#F59E0B]">
+                <Trophy className="h-4 w-4" /> Bảng Vàng Thành Tích
+              </span>
+              <h2 className="text-3xl font-extrabold text-[#1E3A8A] mt-2">Vinh danh Học viên Xuất sắc</h2>
+              <p className="text-slate-600 mt-2 text-sm">
+                Chúc mừng các học viên dẫn đầu điểm số thi thử, phát âm AI và chuyên cần tại iEnglish.
+              </p>
+            </div>
+
+            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-6">
+              {honors.map((h) => {
+                const isTop3 = h.rank <= 3;
+                const badgeStyle =
+                  h.rank === 1
+                    ? 'bg-amber-400 text-slate-900'
+                    : h.rank === 2
+                    ? 'bg-slate-200 text-slate-800'
+                    : h.rank === 3
+                    ? 'bg-amber-700 text-white'
+                    : 'bg-blue-100 text-[#1E3A8A]';
+                return (
+                  <div
+                    key={h.id}
+                    className={`rounded-2xl p-5 border transition shadow-sm hover:shadow-md flex items-center gap-4 ${
+                      h.rank === 1
+                        ? 'bg-gradient-to-br from-amber-50 to-white border-amber-300'
+                        : 'bg-white border-slate-200'
+                    }`}
+                  >
+                    <div className="relative shrink-0">
+                      <img
+                        src={h.avatarUrl}
+                        alt={h.name}
+                        className="h-16 w-16 rounded-full object-cover border-2 border-white shadow"
+                      />
+                      <span
+                        className={`absolute -bottom-1 -right-1 h-6 w-6 rounded-full flex items-center justify-center text-xs font-extrabold shadow ${badgeStyle}`}
+                      >
+                        #{h.rank}
+                      </span>
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="font-bold text-slate-900 truncate">{h.name}</h3>
+                        <span className="text-xs font-extrabold text-[#0D9488] bg-teal-50 px-2 py-0.5 rounded-full shrink-0">
+                          {h.score}
+                        </span>
+                      </div>
+                      <p className="text-xs font-semibold text-[#1E3A8A] truncate mt-0.5">{h.className}</p>
+                      <p className="text-xs text-slate-500 mt-1 line-clamp-2">{h.achievement}</p>
+                      {isTop3 && (
+                        <span className="inline-block text-[10px] font-bold text-amber-700 mt-1">
+                          ★ TOP {h.rank} XUẤT SẮC
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* News & Study Corner (BBC Learning English Style) */}
       <section id="news" className="py-20 bg-white border-t border-slate-200 w-full">

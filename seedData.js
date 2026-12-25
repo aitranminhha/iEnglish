@@ -397,3 +397,91 @@ export const PRONUNCIATION_SENTENCES = [
   },
 ];
 
+export const SEED_HONOR_STUDENTS = [
+  {
+    id: 'honor-1',
+    name: 'Nguyễn Minh Anh',
+    avatarUrl: '/avatars/avatar-1.svg',
+    className: 'IELTS Intensive K42',
+    courseTitle: 'Luyện Thi IELTS 6.5+',
+    score: '9.6 / 10',
+    rank: 1,
+    achievement: 'Top 1 Kỳ thi Thử IELTS & Streak 45 ngày liên tiếp',
+    order: 1,
+  },
+  {
+    id: 'honor-2',
+    name: 'Trần Quốc Bảo',
+    avatarUrl: '/avatars/avatar-2.svg',
+    className: 'Giao tiếp Phản xạ AI - C08',
+    courseTitle: 'Tiếng Anh Giao Tiếp (ELSA Style)',
+    score: '9.4 / 10',
+    rank: 2,
+    achievement: 'Phát âm AI đạt 96% chuẩn Anh - Mỹ',
+    order: 2,
+  },
+  {
+    id: 'honor-3',
+    name: 'Lê Hoàng Thảo',
+    avatarUrl: '/avatars/avatar-3.svg',
+    className: 'IELTS Writing Task 2 Workshop',
+    courseTitle: 'Luyện Thi IELTS 6.5+',
+    score: '9.2 / 10',
+    rank: 3,
+    achievement: 'Bài luận Academic xuất sắc nhất tháng',
+    order: 3,
+  },
+  {
+    id: 'honor-4',
+    name: 'Phạm Đức Mạnh',
+    avatarUrl: '/avatars/avatar-4.svg',
+    className: 'IELTS Intensive K42',
+    courseTitle: 'Luyện Thi IELTS 6.5+',
+    score: '8.9 / 10',
+    rank: 4,
+    achievement: 'Hoàn thành 100% bài tập về nhà đúng hạn',
+    order: 4,
+  },
+  {
+    id: 'honor-5',
+    name: 'Võ Thị Thu Hà',
+    avatarUrl: '/avatars/avatar-5.svg',
+    className: 'Giao tiếp Phản xạ AI - C08',
+    courseTitle: 'Tiếng Anh Doanh Nghiệp (Axcela Style)',
+    score: '8.8 / 10',
+    rank: 5,
+    achievement: 'Thuyết trình Business English ấn tượng',
+    order: 5,
+  },
+  {
+    id: 'honor-6',
+    name: 'Đặng Khánh Ngân',
+    avatarUrl: '/avatars/avatar-6.svg',
+    className: 'IELTS Writing Task 2 Workshop',
+    courseTitle: 'Tiếng Anh Thiếu Nhi (ILA Style)',
+    score: '8.7 / 10',
+    rank: 6,
+    achievement: 'Học viên tiến bộ nhanh nhất khóa',
+    order: 6,
+  },
+];
+
+export const SEED_LESSON_PLANS = [
+  {
+    id: 'lesson-demo-1',
+    title: 'Unit 4: IELTS Writing Task 2 — Environment & Urbanization',
+    classId: 'class-ielts-workshop',
+    className: 'IELTS Writing Task 2 Workshop',
+    lessonDate: '2026-12-28',
+    objectives: 'Học viên nắm vững cấu trúc bài nghị luận Cause & Solution, sử dụng thành thạo 10 collocations chủ đề Môi trường.',
+    content:
+      '1. Khởi động (10p): Thảo luận nhanh vấn đề rác thải nhựa tại TP.HCM.\n2. Trọng tâm ngữ pháp & từ vựng (25p): Collocations (carbon footprint, renewable energy, strict regulations).\n3. Thực hành viết mở bài & 1 đoạn thân bài (35p).\n4. Chữa bài mẫu trực tiếp & giải đáp (20p).',
+    homeworkNote: 'Hoàn thành bài viết 250 từ trên LMS trước ngày 30/12.',
+    teacherId: 'seed-teacher-david',
+    teacherName: 'Mr. David Nguyen (IELTS 8.5)',
+    createdAt: '2026-12-25T08:00:00.000Z',
+    updatedAt: '2026-12-25T08:00:00.000Z',
+  },
+];
+
+

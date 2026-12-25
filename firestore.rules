@@ -81,6 +81,14 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    match /honorStudents/{honorId} {
+      allow read, write: if false;
+    }
+
+    match /lessonPlans/{planId} {
+      allow read, write: if false;
+    }
+
     match /examAttempts/{attemptId} {
       allow get, list: if isAuthenticated()
         && (resource.data.ownerId == request.auth.uid || isTeacherOrAdmin());
